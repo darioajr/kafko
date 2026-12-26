@@ -192,3 +192,22 @@ func TestBinaryHeadersRoundTrip(t *testing.T) {
 		t.Fatalf("headers: %s, %v", out, err)
 	}
 }
+
+type cancelOnBuffer struct{ cancel context.CancelFunc }
+
+func (hook cancelOnBuffer) OnProduceRecordBuffered(*kgo.Record) { hook.cancel() }
+
+func TestInterruptedProducerDrainsSubmittedRecords(t *testing.T) {
+	addrs := newKfakeCluster(t, "events").ListenAddrs()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c, err := kgo.NewClient(kgo.SeedBrokers(addrs...), kgo.WithHooks(cancelOnBuffer{cancel}), kgo.ProducerLinger(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	n, err := produceInput(ctx, c, strings.NewReader("submitted\nunread\n"), &produceFlags{topic: "events", partition: -1}, nil)
+	if n != 1 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("delivered %d records, err %v", n, err)
+	}
+}

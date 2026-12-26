@@ -124,6 +124,19 @@ func produceInput(ctx context.Context, c *kgo.Client, in io.Reader, f *produceFl
 	// on a still-open pipe. Only the reader goroutine touches stdin.
 	readCtx, stop := context.WithCancel(ctx)
 	defer stop()
+	// Canceling the Produce context can discard an entire pending batch.
+	// Stop reading immediately on a signal, but give records already handed
+	// to franz-go a bounded opportunity to finish, even under backpressure.
+	deliveryCtx, cancelDelivery := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelDelivery()
+	stopGrace := context.AfterFunc(ctx, func() {
+		select {
+		case <-time.After(10 * time.Second):
+			cancelDelivery()
+		case <-deliveryCtx.Done():
+		}
+	})
+	defer stopGrace()
 	chunks := make(chan []byte, 2)
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 64<<10), 16<<20)
@@ -171,13 +184,13 @@ read:
 				line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
 				sent++
 				pending.Add(1)
-				c.Produce(ctx, buildRecord(line, f, hdrs), onDelivery)
+				c.Produce(deliveryCtx, buildRecord(line, f, hdrs), onDelivery)
 			}
 		}
 	}
 
 	// Even a failed read must drain records already submitted.
-	if err := c.Flush(ctx); err != nil {
+	if err := c.Flush(deliveryCtx); err != nil {
 		return 0, fmt.Errorf("flush: %w", err)
 	}
 	pending.Wait()
@@ -187,7 +200,10 @@ read:
 	if inputErr != nil {
 		return delivered, fmt.Errorf("read stdin: %w (%d messages delivered)", inputErr, delivered)
 	}
-	return delivered, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return delivered, fmt.Errorf("produce interrupted: %w (%d messages delivered)", err, delivered)
+	}
+	return delivered, nil
 }
 
 // buildRecord borrows line from an immutable input chunk until delivery.

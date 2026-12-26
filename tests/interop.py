@@ -148,3 +148,26 @@ def rebalance_test():
 
 
 rebalance_test()
+
+
+def keyed_partition_test():
+    name = topic + "-keys"
+    run(go + ["topics", "create", name, "-p", "5"])
+    try:
+        keys = [f"order-{i}" for i in range(100)]
+        java("console-producer", "--topic", name, "--property", "parse.key=true",
+             data="".join(f"{key}\tjava\n" for key in keys))
+        run(go + ["produce", "-t", name, "-K"], "".join(f"{key}\tgo\n" for key in keys))
+        out = run(go + ["consume", "-t", name, "--from-beginning", "-n", "200", "-K", "-f", "json"])
+        partitions = {"java": {}, "go": {}}
+        for record in map(json.loads, out.splitlines()):
+            partitions[record["value"]][record["key"]] = record["partition"]
+        assert len(partitions["java"]) == len(keys)
+        assert len(set(partitions["java"].values())) == 5
+        assert partitions["go"] == partitions["java"], partitions
+        print("Java and Go placed 100 keys on the same partitions")
+    finally:
+        run(go + ["topics", "delete", name])
+
+
+keyed_partition_test()
