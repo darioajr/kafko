@@ -12,7 +12,7 @@ make build
 make test
 ```
 
-Requires Go 1.26.11+.
+Requires Go 1.26.12+.
 
 ## Running against a local Kafka
 
