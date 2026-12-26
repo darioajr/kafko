@@ -273,3 +273,40 @@ func TestResolveClientOptions_UnknownProfile(t *testing.T) {
 		t.Fatal("expected error for unknown profile")
 	}
 }
+
+func TestEnterpriseProfile(t *testing.T) {
+	dir := t.TempDir()
+	body := `[profiles.auth]
+brokers=["example.test:9093"]
+tls_fips=true
+sasl_mechanism="OAUTHBEARER"
+sasl_username="app"
+oauth_token_url="https://id.example.test/token"
+oauth_scope="old"
+oauth_ca_file="/ca.pem"
+[profiles.krb]
+kerberos_service="kafka"
+kerberos_principal="app@EXAMPLE.TEST"
+kerberos_keytab="/run/keytab"
+[profiles.native]
+tls_openssl=true
+`
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { *globalOpts = globalOptions{} })
+	*globalOpts = globalOptions{ConfigDir: dir, Profile: "auth", OAuthScope: "read write"}
+	o, err := resolveClientOptions()
+	if err != nil || !o.Auth.TLSFIPS || o.Auth.OAuthScope != "read write" || o.Auth.OAuthTokenURL != "https://id.example.test/token" || o.Auth.OAuthCAFile != "/ca.pem" {
+		t.Fatalf("profile override: %v", err)
+	}
+	*globalOpts = globalOptions{ConfigDir: dir, Profile: "krb"}
+	o, err = resolveClientOptions()
+	if err != nil || o.Auth.KerberosService != "kafka" || o.Auth.KerberosPrincipal != "app@EXAMPLE.TEST" || o.Auth.KerberosKeytab != "/run/keytab" {
+		t.Fatalf("kerberos profile: %v", err)
+	}
+	globalOpts.Profile = "native"
+	if _, err := resolveClientOptions(); err == nil {
+		t.Fatal("OpenSSL profile silently downgraded")
+	}
+}

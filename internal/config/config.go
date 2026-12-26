@@ -26,16 +26,25 @@ import (
 // Profile is a single named connection in config.toml. CLI flags override
 // matching profile fields at runtime; see resolveClientOptions in package cli.
 type Profile struct {
-	Brokers       []string `toml:"brokers"`
-	ClientID      string   `toml:"client_id"`
-	TLS           bool     `toml:"tls"`
-	TLSCAFile     string   `toml:"tls_ca_file"`
-	TLSCertFile   string   `toml:"tls_cert_file"`
-	TLSKeyFile    string   `toml:"tls_key_file"`
-	TLSInsecure   bool     `toml:"tls_insecure"`
-	SASLMechanism string   `toml:"sasl_mechanism"`
-	SASLUsername  string   `toml:"sasl_username"`
-	SASLPassword  string   `toml:"sasl_password"`
+	TLSOpenSSL        bool     `toml:"tls_openssl"`
+	TLSFIPS           bool     `toml:"tls_fips"`
+	OAuthTokenFile    string   `toml:"oauth_token_file"`
+	OAuthTokenURL     string   `toml:"oauth_token_url"`
+	OAuthScope        string   `toml:"oauth_scope"`
+	OAuthCAFile       string   `toml:"oauth_ca_file"`
+	KerberosService   string   `toml:"kerberos_service"`
+	KerberosKeytab    string   `toml:"kerberos_keytab"`
+	KerberosPrincipal string   `toml:"kerberos_principal"`
+	Brokers           []string `toml:"brokers"`
+	ClientID          string   `toml:"client_id"`
+	TLS               bool     `toml:"tls"`
+	TLSCAFile         string   `toml:"tls_ca_file"`
+	TLSCertFile       string   `toml:"tls_cert_file"`
+	TLSKeyFile        string   `toml:"tls_key_file"`
+	TLSInsecure       bool     `toml:"tls_insecure"`
+	SASLMechanism     string   `toml:"sasl_mechanism"`
+	SASLUsername      string   `toml:"sasl_username"`
+	SASLPassword      string   `toml:"sasl_password"`
 }
 
 // File is the parsed config.toml. DefaultProfile names the profile used when

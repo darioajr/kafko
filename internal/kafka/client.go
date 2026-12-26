@@ -2,6 +2,7 @@
 package kafka
 
 import (
+	"crypto/fips140"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -18,13 +19,21 @@ import (
 // For mTLS, TLSCertFile and TLSKeyFile must be set together.
 // SASLPassword falls back to the KAFKO_SASL_PASSWORD environment variable when empty.
 type AuthOptions struct {
-	TLS         bool
-	TLSCAFile   string
-	TLSCertFile string
-	TLSKeyFile  string
-	TLSInsecure bool
+	TLSFIPS           bool
+	OAuthTokenFile    string
+	OAuthTokenURL     string
+	OAuthScope        string
+	OAuthCAFile       string
+	KerberosService   string
+	KerberosKeytab    string
+	KerberosPrincipal string
+	TLS               bool
+	TLSCAFile         string
+	TLSCertFile       string
+	TLSKeyFile        string
+	TLSInsecure       bool
 
-	SASLMechanism string // PLAIN|SCRAM-SHA-256|SCRAM-SHA-512
+	SASLMechanism string // PLAIN, SCRAM, OAUTHBEARER or GSSAPI
 	SASLUsername  string
 	SASLPassword  string
 }
@@ -77,8 +86,20 @@ func NewClient(opts ClientOptions) (*kgo.Client, error) {
 	return kgo.NewClient(kopts...)
 }
 
+func (a AuthOptions) tlsEnabled() bool {
+	return a.TLS || a.TLSFIPS || a.TLSCAFile != "" || a.TLSCertFile != "" || a.TLSKeyFile != ""
+}
+
 func buildTLS(a AuthOptions) (*tls.Config, error) {
-	if !a.TLS && a.TLSCAFile == "" && a.TLSCertFile == "" && a.TLSKeyFile == "" {
+	if a.TLSFIPS {
+		if a.TLSInsecure || !fips140.Enabled() || fips140.Version() == "latest" {
+			return nil, errors.New("--tls-fips requires certificate verification and an active frozen Go FIPS module (make enterprise)")
+		}
+		if a.SASLMechanism == "GSSAPI" {
+			return nil, errors.New("GSSAPI is outside the supported --tls-fips policy")
+		}
+	}
+	if !a.tlsEnabled() {
 		return nil, nil
 	}
 	cfg := &tls.Config{
@@ -110,7 +131,18 @@ func buildTLS(a AuthOptions) (*tls.Config, error) {
 }
 
 func buildSASL(a AuthOptions) (sasl.Mechanism, error) {
-	if a.SASLMechanism == "" {
+	if a.SASLMechanism != "OAUTHBEARER" && (a.OAuthTokenURL != "" || a.OAuthTokenFile != "" || a.OAuthScope != "" || a.OAuthCAFile != "") {
+		return nil, errors.New("OAuth settings require OAUTHBEARER")
+	}
+	if a.SASLMechanism != "GSSAPI" && (a.KerberosService != "" || a.KerberosKeytab != "" || a.KerberosPrincipal != "") {
+		return nil, errors.New("kerberos settings require GSSAPI")
+	}
+	switch a.SASLMechanism {
+	case "OAUTHBEARER":
+		return buildOAuth(a)
+	case "GSSAPI":
+		return buildKerberos(a)
+	case "":
 		return nil, nil
 	}
 	if a.SASLUsername == "" {
@@ -128,6 +160,6 @@ func buildSASL(a AuthOptions) (sasl.Mechanism, error) {
 	case "SCRAM-SHA-512":
 		return scram.Auth{User: a.SASLUsername, Pass: password}.AsSha512Mechanism(), nil
 	default:
-		return nil, fmt.Errorf("unsupported SASL mechanism %q (use PLAIN|SCRAM-SHA-256|SCRAM-SHA-512)", a.SASLMechanism)
+		return nil, fmt.Errorf("unsupported SASL mechanism %q (use PLAIN|SCRAM-SHA-256|SCRAM-SHA-512|OAUTHBEARER|GSSAPI)", a.SASLMechanism)
 	}
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/signal"
 	"syscall"
@@ -23,10 +24,23 @@ func resolveClientOptions() (kafka.ClientOptions, error) {
 	if err != nil {
 		return kafka.ClientOptions{}, err
 	}
+	// A shared Rust profile can request OpenSSL without setting tls=true.
+	if prof.TLSOpenSSL {
+		return kafka.ClientOptions{}, errors.New("tls_openssl requires a system OpenSSL backend unavailable in this build")
+	}
 	return kafka.ClientOptions{
 		Brokers:  pickStrings(globalOpts.Brokers, prof.Brokers),
 		ClientID: prof.ClientID,
 		Auth: kafka.AuthOptions{
+			TLSFIPS:           globalOpts.TLSFIPS || prof.TLSFIPS,
+			OAuthTokenFile:    pickString(globalOpts.OAuthTokenFile, prof.OAuthTokenFile),
+			OAuthTokenURL:     pickString(globalOpts.OAuthTokenURL, prof.OAuthTokenURL),
+			OAuthScope:        pickString(globalOpts.OAuthScope, prof.OAuthScope),
+			OAuthCAFile:       pickString(globalOpts.OAuthCAFile, prof.OAuthCAFile),
+			KerberosService:   pickString(globalOpts.KerberosService, prof.KerberosService),
+			KerberosKeytab:    pickString(globalOpts.KerberosKeytab, prof.KerberosKeytab),
+			KerberosPrincipal: pickString(globalOpts.KerberosPrincipal, prof.KerberosPrincipal),
+
 			TLS:           globalOpts.TLS || prof.TLS,
 			TLSCAFile:     pickString(globalOpts.TLSCA, prof.TLSCAFile),
 			TLSCertFile:   pickString(globalOpts.TLSCert, prof.TLSCertFile),

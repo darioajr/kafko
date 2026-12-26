@@ -15,19 +15,27 @@ var (
 )
 
 type globalOptions struct {
-	Brokers       []string
-	Profile       string
-	ConfigDir     string
-	TLS           bool
-	TLSCA         string
-	TLSCert       string
-	TLSKey        string
-	TLSInsecure   bool
-	SASLMechanism string
-	SASLUsername  string
-	SASLPassword  string
-	Timeout       int
-	Verbose       bool
+	TLSFIPS           bool
+	OAuthTokenFile    string
+	OAuthTokenURL     string
+	OAuthScope        string
+	OAuthCAFile       string
+	KerberosService   string
+	KerberosKeytab    string
+	KerberosPrincipal string
+	Brokers           []string
+	Profile           string
+	ConfigDir         string
+	TLS               bool
+	TLSCA             string
+	TLSCert           string
+	TLSKey            string
+	TLSInsecure       bool
+	SASLMechanism     string
+	SASLUsername      string
+	SASLPassword      string
+	Timeout           int
+	Verbose           bool
 }
 
 var globalOpts = &globalOptions{}
@@ -57,9 +65,17 @@ No JVM, no librdkafka — just a single static binary.`,
 	pf.StringVar(&globalOpts.TLSCert, "tls-cert", "", "client certificate file (mTLS)")
 	pf.StringVar(&globalOpts.TLSKey, "tls-key", "", "client key file (mTLS)")
 	pf.BoolVar(&globalOpts.TLSInsecure, "tls-insecure", false, "skip TLS verification (DANGEROUS)")
-	pf.StringVar(&globalOpts.SASLMechanism, "sasl-mechanism", "", "SASL mechanism: PLAIN|SCRAM-SHA-256|SCRAM-SHA-512")
-	pf.StringVar(&globalOpts.SASLUsername, "sasl-username", "", "SASL username")
-	pf.StringVar(&globalOpts.SASLPassword, "sasl-password", "", "SASL password (or KAFKO_SASL_PASSWORD env)")
+	pf.BoolVar(&globalOpts.TLSFIPS, "tls-fips", false, "require verified TLS with a frozen Go cryptographic module in FIPS mode")
+	pf.StringVar(&globalOpts.OAuthTokenFile, "oauth-token-file", "", "file containing the OAuth bearer token")
+	pf.StringVar(&globalOpts.OAuthTokenURL, "oauth-token-url", "", "HTTPS client credentials endpoint (enterprise)")
+	pf.StringVar(&globalOpts.OAuthScope, "oauth-scope", "", "space-separated OAuth scopes")
+	pf.StringVar(&globalOpts.OAuthCAFile, "oauth-ca-file", "", "PEM CA for the token endpoint")
+	pf.StringVar(&globalOpts.KerberosService, "kerberos-service", "", "GSSAPI service name (default kafka)")
+	pf.StringVar(&globalOpts.KerberosKeytab, "kerberos-keytab", "", "Kerberos keytab path (enterprise)")
+	pf.StringVar(&globalOpts.KerberosPrincipal, "kerberos-principal", "", "client principal, for example app@EXAMPLE.COM")
+	pf.StringVar(&globalOpts.SASLMechanism, "sasl-mechanism", "", "SASL mechanism: PLAIN|SCRAM-SHA-256|SCRAM-SHA-512|OAUTHBEARER|GSSAPI")
+	pf.StringVar(&globalOpts.SASLUsername, "sasl-username", "", "SASL username or OIDC client ID")
+	pf.StringVar(&globalOpts.SASLPassword, "sasl-password", "", "legacy password option, prefer KAFKO_SASL_PASSWORD")
 	pf.IntVar(&globalOpts.Timeout, "timeout", 30, "command timeout in seconds (admin ops)")
 	pf.BoolVarP(&globalOpts.Verbose, "verbose", "v", false, "verbose output")
 
