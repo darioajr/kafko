@@ -14,20 +14,21 @@ import (
 )
 
 type consumeFlags struct {
-	topics        []string
-	group         string
-	fromBeginning bool
-	partition     int32
-	offset        int64
-	format        string
-	pretty        bool
-	includeKey    bool
-	keySep        string
-	headers       bool
-	metadata      bool
-	limit         int64
-	protoFile     string
-	protoMessage  string
+	topics             []string
+	group              string
+	commit, autoCommit bool
+	fromBeginning      bool
+	partition          int32
+	offset             int64
+	format             string
+	pretty             bool
+	includeKey         bool
+	keySep             string
+	headers            bool
+	metadata           bool
+	limit              int64
+	protoFile          string
+	protoMessage       string
 }
 
 func newConsumeCmd() *cobra.Command {
@@ -37,7 +38,8 @@ func newConsumeCmd() *cobra.Command {
 		Aliases: []string{"c"},
 		Short:   "Consume messages from one or more topics",
 		Example: `  kafko consume -t orders --from-beginning
-  kafko consume -t orders -t payments -G my-app
+  kafko consume -t orders -t payments -G my-app --auto-commit
+  kafko consume -t orders -G checkpoint --from-beginning -n 1 --commit
   kafko consume -t orders -p 0 -o 1234 -n 10
   kafko consume -t orders -f json --pretty
   kafko consume -t binary -f hex
@@ -48,6 +50,9 @@ func newConsumeCmd() *cobra.Command {
 				return fmt.Errorf("at least one --topic is required")
 			}
 
+			if (f.commit || f.autoCommit) && (f.group == "" || f.partition >= 0) {
+				return fmt.Errorf("offset commits require --group without --partition")
+			}
 			ctx, cancel := signalContext()
 			defer cancel()
 
@@ -59,6 +64,11 @@ func newConsumeCmd() *cobra.Command {
 			// can recycle them immediately after formatting.
 			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts,
 				kgo.WithPools(make(recordPool, 4)), kgo.FetchMaxBytes(1<<20))
+			var offsets *outputOffsets
+			if f.commit || f.autoCommit {
+				offsets = newOutputOffsets(f.autoCommit)
+				clientOpts.ExtraOpts = append(clientOpts.ExtraOpts, offsets.options()...)
+			}
 			c, err := kafka.NewConsumer(clientOpts, kafka.ConsumeOptions{
 				Topics:        f.topics,
 				Group:         f.group,
@@ -69,7 +79,7 @@ func newConsumeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer c.Close()
+			defer c.CloseAllowingRebalance()
 
 			fmtter, err := format.New(format.Options{
 				Format:       f.format,
@@ -85,13 +95,16 @@ func newConsumeCmd() *cobra.Command {
 				return err
 			}
 
-			return consumeRecords(ctx, c, fmtter, cmd.OutOrStdout(), cmd.ErrOrStderr(), f.limit)
+			return consumeRecords(ctx, c, fmtter, cmd.OutOrStdout(), cmd.ErrOrStderr(), f.limit, offsets)
 		},
 	}
 
 	pf := cmd.Flags()
 	pf.StringSliceVarP(&f.topics, "topic", "t", nil, "topic(s) to consume from (repeatable)")
 	pf.StringVarP(&f.group, "group", "G", "", "consumer group ID")
+	pf.BoolVar(&f.commit, "commit", false, "commit flushed records on normal exit or signal (requires -G)")
+	pf.BoolVar(&f.autoCommit, "auto-commit", false, "commit after each successfully flushed fetch (requires -G)")
+	cmd.MarkFlagsMutuallyExclusive("commit", "auto-commit")
 	pf.BoolVar(&f.fromBeginning, "from-beginning", false, "start at the earliest offset")
 	pf.Int32VarP(&f.partition, "partition", "p", -1, "partition (use with --offset)")
 	pf.Int64VarP(&f.offset, "offset", "o", -1, "explicit starting offset (use with --partition)")
@@ -132,7 +145,7 @@ func (p recordPool) PutRecords(records []kgo.Record) {
 	}
 }
 
-func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatter, out, stderr io.Writer, limit int64) error {
+func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatter, out, stderr io.Writer, limit int64, offsets *outputOffsets) error {
 	buf := bufio.NewWriterSize(out, 64<<10)
 	var w io.Writer = buf
 	if format.ShouldColorize(out) {
@@ -143,25 +156,44 @@ func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatt
 	for {
 		fetches := c.PollFetches(ctx)
 		if ctx.Err() != nil {
-			return nil
+			return offsets.commit(c)
+		}
+		if offsets != nil {
+			if errs := fetches.Errors(); len(errs) > 0 {
+				return fmt.Errorf("fetch: %w", errs[0].Err)
+			}
 		}
 		fetches.EachError(func(_ string, _ int32, err error) {
 			fmt.Fprintf(stderr, "kafko: %v\n", err)
 		})
 		for r := range fetches.RecordsAll() {
 			err := formatter.WriteRecord(w, r)
+			if err == nil && offsets != nil {
+				offsets.record(r)
+			}
 			r.Recycle()
 			if err != nil {
 				return errors.Join(err, buf.Flush())
 			}
 			count++
 			if count == limit || ctx.Err() != nil {
-				return buf.Flush()
+				break
 			}
 		}
 		// Make even a single record visible before blocking on the next poll.
 		if err := buf.Flush(); err != nil {
 			return err
+		}
+		if (limit > 0 && count == limit) || ctx.Err() != nil {
+			return offsets.commit(c)
+		}
+		if offsets != nil {
+			if offsets.auto {
+				if err := offsets.commit(c); err != nil {
+					return err
+				}
+			}
+			c.AllowRebalance()
 		}
 	}
 }

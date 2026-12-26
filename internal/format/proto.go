@@ -1,6 +1,7 @@
 package format
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -90,13 +91,10 @@ func (f *protoFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 		Offset:    r.Offset,
 		Timestamp: r.Timestamp.UnixMilli(),
 		Key:       string(r.Key),
-		Value:     value,
+		Value:     json.RawMessage(value),
 	}
-	if f.opts.Headers && len(r.Headers) > 0 {
-		rec.Headers = make(map[string]string, len(r.Headers))
-		for _, h := range r.Headers {
-			rec.Headers[h.Key] = string(h.Value)
-		}
+	if f.opts.Headers {
+		rec.setHeaders(r.Headers)
 	}
 	return writeJSON(w, rec, f.opts.Pretty)
 }

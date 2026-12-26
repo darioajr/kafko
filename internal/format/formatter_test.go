@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 func sampleRecord() *kgo.Record {
@@ -73,7 +75,7 @@ func TestJSONFormatter(t *testing.T) {
 	if rec.Topic != "orders" || rec.Partition != 3 || rec.Offset != 42 {
 		t.Fatalf("metadata wrong: %+v", rec)
 	}
-	if rec.Key != "user-1" || string(rec.Value) != `{"id":1}` {
+	if v, ok := rec.Value.(map[string]any); rec.Key != "user-1" || !ok || v["id"] != float64(1) {
 		t.Fatalf("payload wrong: %+v", rec)
 	}
 	if rec.Headers["trace-id"] != "abc" {
@@ -131,5 +133,48 @@ func TestColorizeJSON(t *testing.T) {
 	ansi := regexp.MustCompile(`\x1b\[[0-9;]+m`)
 	if got := ansi.ReplaceAll(colored, nil); !bytes.Equal(got, plain.Bytes()) {
 		t.Fatalf("highlighting changed JSON: %s", got)
+	}
+}
+
+func TestLosslessHeaders(t *testing.T) {
+	headers := []kgo.RecordHeader{{Key: "a"}, {Key: "b", Value: []byte{}}, {Key: "a", Value: []byte{0xff}}, {Key: "a", Value: []byte("end")}}
+	var rec jsonRecord
+	rec.setHeaders(headers)
+	if got, _ := json.Marshal(rec.Headers); string(got) != `{"a":[null,null,"end"],"b":""}` {
+		t.Fatal(string(got))
+	}
+	if got, _ := json.Marshal(rec.HeaderEntries); string(got) != `[{"key":"a","value_base64":null},{"key":"b","value_base64":""},{"key":"a","value_base64":"/w=="},{"key":"a","value_base64":"ZW5k"}]` {
+		t.Fatal(string(got))
+	}
+	var out bytes.Buffer
+	f, _ := New(Options{Headers: true})
+	if err := f.WriteRecord(&out, &kgo.Record{Headers: headers}); err != nil || out.String() != "\t[a=,b=,a=\xff,a=end]\n" {
+		t.Fatalf("%q %v", out.String(), err)
+	}
+}
+
+func TestStructuredHeaders(t *testing.T) {
+	// A generated descriptor gives the protobuf formatter an empty valid message.
+	md := (&descriptorpb.FileDescriptorProto{}).ProtoReflect().Descriptor()
+	for _, tc := range []struct {
+		f       Formatter
+		payload []byte
+	}{
+		{&jsonFormatter{opts: Options{Headers: true}}, []byte("plain text")},
+		{&msgpackFormatter{opts: Options{Headers: true}}, []byte{0x81, 0xa1, 'n', 1}},
+		{&protoFormatter{opts: Options{Headers: true}, msgType: dynamicpb.NewMessageType(md)}, nil},
+	} {
+		r := &kgo.Record{Value: tc.payload, Headers: []kgo.RecordHeader{{Key: "a", Value: []byte("v")}, {Key: "b"}, {Key: "a", Value: []byte{0xff}}}}
+		var out bytes.Buffer
+		if err := tc.f.WriteRecord(&out, r); err != nil {
+			t.Fatal(err)
+		}
+		var v jsonRecord
+		if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		if len(v.HeaderEntries) != 3 || v.HeaderEntries[1].Value != nil || !bytes.Equal(v.HeaderEntries[2].Value, []byte{0xff}) || !strings.Contains(out.String(), `"a":["v",null]`) {
+			t.Fatal(out.String())
+		}
 	}
 }

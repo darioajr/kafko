@@ -25,15 +25,18 @@ type produceFlags struct {
 	partition   int32
 	lingerMS    int
 	batchSize   int32
+	timestamp   time.Time
 }
 
 func newProduceCmd() *cobra.Command {
+	var timestampMS int64
 	f := &produceFlags{partition: -1, acks: "all"}
 	cmd := &cobra.Command{
 		Use:     "produce",
 		Aliases: []string{"p"},
 		Short:   "Produce messages to a topic from stdin (one record per line)",
 		Example: `  echo "hello" | kafko produce -t orders
+  echo hello | kafko produce -t orders --timestamp-ms 0 -H a=1 -H b=x -H a=2
   cat events.jsonl | kafko produce -t events --acks=all
   kafko produce -t users -K --key-separator=":" <<< "u1:{\"name\":\"alice\"}"
   kafko produce -t logs -H trace-id=abc -H source=web < lines.txt`,
@@ -42,6 +45,12 @@ func newProduceCmd() *cobra.Command {
 				return fmt.Errorf("--topic is required")
 			}
 
+			if cmd.Flags().Changed("timestamp-ms") || cmd.Flags().Changed("timestamp") {
+				if timestampMS < 0 {
+					return fmt.Errorf("--timestamp-ms must be non-negative")
+				}
+				f.timestamp = time.UnixMilli(timestampMS)
+			}
 			if f.batchSize < 512 {
 				return fmt.Errorf("--batch-size must be at least 512 bytes")
 			}
@@ -89,6 +98,8 @@ func newProduceCmd() *cobra.Command {
 	pf.StringSliceVarP(&f.headers, "header", "H", nil, "header in key=value form (repeatable)")
 	pf.StringVar(&f.acks, "acks", "all", "required acks: all|leader|none")
 	pf.StringVar(&f.compression, "compression", "", "compression: none|gzip|snappy|lz4|zstd")
+	pf.Int64Var(&timestampMS, "timestamp-ms", 0, "record creation time in Unix milliseconds (default: now)")
+	pf.Int64Var(&timestampMS, "timestamp", 0, "alias for --timestamp-ms")
 	pf.IntVar(&f.lingerMS, "linger-ms", 5, "maximum wait for more records in a batch, in milliseconds (0 disables waiting)")
 	pf.Int32Var(&f.batchSize, "batch-size", 1_000_000, "maximum uncompressed batch size per partition in bytes (minimum 512)")
 	pf.Int32VarP(&f.partition, "partition", "p", -1, "force partition (default: hash by key)")
@@ -181,7 +192,7 @@ read:
 
 // buildRecord borrows line from an immutable input chunk until delivery.
 func buildRecord(line []byte, f *produceFlags, hdrs []kgo.RecordHeader) *kgo.Record {
-	rec := &kgo.Record{Topic: f.topic, Headers: hdrs}
+	rec := &kgo.Record{Topic: f.topic, Headers: hdrs, Timestamp: f.timestamp}
 	if f.partition >= 0 {
 		rec.Partition = f.partition
 	}

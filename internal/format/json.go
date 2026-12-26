@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"unicode/utf8"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 	"golang.org/x/term"
@@ -14,13 +15,14 @@ import (
 type jsonFormatter struct{ opts Options }
 
 type jsonRecord struct {
-	Topic     string            `json:"topic"`
-	Partition int32             `json:"partition"`
-	Offset    int64             `json:"offset"`
-	Timestamp int64             `json:"timestamp_ms"`
-	Key       string            `json:"key,omitempty"`
-	Value     json.RawMessage   `json:"value"`
-	Headers   map[string]string `json:"headers,omitempty"`
+	Topic         string         `json:"topic"`
+	Partition     int32          `json:"partition"`
+	Offset        int64          `json:"offset"`
+	Timestamp     int64          `json:"timestamp_ms"`
+	Key           string         `json:"key,omitempty"`
+	Value         any            `json:"value"`
+	Headers       map[string]any `json:"headers,omitempty"`
+	HeaderEntries []headerEntry  `json:"header_entries,omitempty"`
 }
 
 func (f *jsonFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
@@ -32,22 +34,18 @@ func (f *jsonFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 		Key:       string(r.Key),
 		Value:     valueAsJSON(r.Value),
 	}
-	if f.opts.Headers && len(r.Headers) > 0 {
-		rec.Headers = make(map[string]string, len(r.Headers))
-		for _, h := range r.Headers {
-			rec.Headers[h.Key] = string(h.Value)
-		}
+	if f.opts.Headers {
+		rec.setHeaders(r.Headers)
 	}
 	return writeJSON(w, rec, f.opts.Pretty)
 }
 
 // valueAsJSON returns the raw value as JSON if it parses; otherwise as a string.
-func valueAsJSON(v []byte) json.RawMessage {
+func valueAsJSON(v []byte) any {
 	if json.Valid(v) {
 		return json.RawMessage(v)
 	}
-	q, _ := json.Marshal(string(v))
-	return q
+	return string(v)
 }
 
 func writeJSON(w io.Writer, v any, pretty bool) error {
@@ -103,4 +101,45 @@ func colorizeJSON(src []byte) []byte {
 		}
 		return []byte(color + string(token) + "\x1b[0m")
 	})
+}
+
+// encoding/json encodes []byte as base64, preserving null versus empty.
+type headerEntry struct {
+	Key   string `json:"key"`
+	Value []byte `json:"value_base64"`
+}
+
+func (rec *jsonRecord) setHeaders(headers []kgo.RecordHeader) {
+	if len(headers) == 0 {
+		return
+	}
+	rec.Headers = make(map[string]any, len(headers))
+	exact := false
+	for _, h := range headers {
+		var value any
+		if h.Value != nil {
+			if utf8.Valid(h.Value) {
+				value = string(h.Value)
+			} else {
+				exact = true
+			}
+		}
+		prev, exists := rec.Headers[h.Key]
+		if !exists {
+			rec.Headers[h.Key] = value
+			continue
+		}
+		exact = true
+		values, ok := prev.([]any)
+		if !ok {
+			values = []any{prev}
+		}
+		rec.Headers[h.Key] = append(values, value)
+	}
+	if exact {
+		rec.HeaderEntries = make([]headerEntry, len(headers))
+		for i, h := range headers {
+			rec.HeaderEntries[i] = headerEntry{Key: h.Key, Value: h.Value}
+		}
+	}
 }
