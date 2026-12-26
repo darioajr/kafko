@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"bufio"
+	"context"
+	"errors"
 	"fmt"
-	"os"
+	"io"
 
 	"github.com/darioajr/kafko/internal/format"
 	"github.com/darioajr/kafko/internal/kafka"
 	"github.com/spf13/cobra"
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 type consumeFlags struct {
@@ -51,6 +55,10 @@ func newConsumeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The TUI keeps records for display. Only this streaming path
+			// can recycle them immediately after formatting.
+			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts,
+				kgo.WithPools(make(recordPool, 4)), kgo.FetchMaxBytes(1<<20))
 			c, err := kafka.NewConsumer(clientOpts, kafka.ConsumeOptions{
 				Topics:        f.topics,
 				Group:         f.group,
@@ -77,25 +85,7 @@ func newConsumeCmd() *cobra.Command {
 				return err
 			}
 
-			ch := make(chan kafka.Message, 64)
-			go kafka.PollLoop(ctx, c, ch)
-
-			out := cmd.OutOrStdout()
-			var count int64
-			for msg := range ch {
-				if msg.Err != nil {
-					fmt.Fprintf(os.Stderr, "kafko: %v\n", msg.Err)
-					continue
-				}
-				if err := fmtter.WriteRecord(out, msg.Record); err != nil {
-					return err
-				}
-				count++
-				if f.limit > 0 && count >= f.limit {
-					cancel()
-				}
-			}
-			return nil
+			return consumeRecords(ctx, c, fmtter, cmd.OutOrStdout(), cmd.ErrOrStderr(), f.limit)
 		},
 	}
 
@@ -116,4 +106,62 @@ func newConsumeCmd() *cobra.Command {
 	pf.StringVar(&f.protoMessage, "proto-message", "", "fully-qualified protobuf message name (for -f proto)")
 
 	return cmd
+}
+
+// Keep a bounded number of decoded batches available for the next fetch.
+// Large outliers are left to the garbage collector.
+type recordPool chan []kgo.Record
+
+func (p recordPool) GetRecords(n int) []kgo.Record {
+	select {
+	case records := <-p:
+		if cap(records) >= n {
+			return records[:n]
+		}
+	default:
+	}
+	return make([]kgo.Record, n)
+}
+
+func (p recordPool) PutRecords(records []kgo.Record) {
+	if cap(records) <= 16_384 {
+		select {
+		case p <- records:
+		default:
+		}
+	}
+}
+
+func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatter, out, stderr io.Writer, limit int64) error {
+	buf := bufio.NewWriterSize(out, 64<<10)
+	var w io.Writer = buf
+	if format.ShouldColorize(out) {
+		// Keep the terminal file descriptor visible to pretty formatters.
+		w = out
+	}
+	var count int64
+	for {
+		fetches := c.PollFetches(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		fetches.EachError(func(_ string, _ int32, err error) {
+			fmt.Fprintf(stderr, "kafko: %v\n", err)
+		})
+		for r := range fetches.RecordsAll() {
+			err := formatter.WriteRecord(w, r)
+			r.Recycle()
+			if err != nil {
+				return errors.Join(err, buf.Flush())
+			}
+			count++
+			if count == limit || ctx.Err() != nil {
+				return buf.Flush()
+			}
+		}
+		// Make even a single record visible before blocking on the next poll.
+		if err := buf.Flush(); err != nil {
+			return err
+		}
+	}
 }

@@ -6,7 +6,7 @@
 
 <p align="center"><em>speak Kafka from your terminal</em></p>
 
-A modern, container-friendly Kafka CLI written in Go. Produce, consume, and inspect Kafka topics with a Unix pipe philosophy. **No JVM. No librdkafka.** Just a single static binary, ~5 MB, ready to drop into any container.
+A modern, container-friendly Kafka CLI written in Go. Produce, consume, and inspect Kafka topics with a Unix pipe philosophy. **No JVM. No librdkafka.** A single static binary runs in a `FROM scratch` image.
 
 **Build**
 [![CI](https://github.com/darioajr/kafko/actions/workflows/ci.yaml/badge.svg)](https://github.com/darioajr/kafko/actions/workflows/ci.yaml)
@@ -32,14 +32,14 @@ A modern, container-friendly Kafka CLI written in Go. Produce, consume, and insp
 
 ## Why kafko?
 
-`kcat` (formerly `kafkacat`) is the de-facto Kafka swiss army knife — but it's written in C and depends on `librdkafka`. That makes static builds painful and Docker images bloated. **kafko** is a clean-slate rewrite around [`franz-go`](https://github.com/twmb/franz-go), the only fully native Kafka client outside the JVM.
+`kcat` (formerly `kafkacat`) is the de-facto Kafka swiss army knife — but it's written in C and depends on `librdkafka`. That makes static builds painful and Docker images bloated. **kafko** is a clean-slate rewrite around [`franz-go`](https://github.com/twmb/franz-go), a pure Go Kafka client.
 
 | | kcat | kafko |
 |---|---|---|
 | Language | C | Go |
 | Kafka client | librdkafka (C) | franz-go (pure Go) |
 | Static binary | hard | trivial (`CGO_ENABLED=0`) |
-| Docker image | ~80 MB | ~5 MB (`FROM scratch`) |
+| Docker image | ~80 MB | `FROM scratch` |
 | Cross-compile | painful | `GOOS=linux GOARCH=arm64 go build` |
 | Config profiles | `-F` file | TOML profiles (`~/.config/kafko/config.toml`) |
 | Output formats | raw, JSON | raw, JSON (pretty + colored), hex, base64, **MessagePack**, **Protobuf** |
@@ -58,7 +58,7 @@ brew install darioajr/tap/kafko
 
 ### Linux packages (.deb / .rpm / .apk)
 
-Native packages for `linux/amd64` and `linux/arm64` are attached to every [release](https://github.com/darioajr/kafko/releases). Replace `<ver>` with the release version (e.g. `0.3.1`) and `<arch>` with `amd64` or `arm64`.
+Native packages for `linux/amd64` and `linux/arm64` are attached to every [release](https://github.com/darioajr/kafko/releases). Replace `<ver>` with the release version (e.g. `0.5.0`) and `<arch>` with `amd64` or `arm64`.
 
 ```sh
 # Debian / Ubuntu
@@ -128,6 +128,34 @@ echo "user-1:hello" | kafko produce -b localhost:9092 -t greetings -K --key-sepa
 
 ---
 
+## Streaming and batching
+
+`produce` reads complete lines from stdin while [franz-go](https://github.com/twmb/franz-go) batches records per partition. Full batches go out immediately. EOF flushes the last partial batch. The command waits for delivery callbacks before printing its count on stderr.
+
+```sh
+# Bulk load, using the default batching settings
+kafko produce -b localhost:9092 -t events --compression lz4 < events.jsonl
+
+# Send sparse input without waiting to fill a batch
+kafko produce -b localhost:9092 -t events --linger-ms 0
+
+# Set the per-partition batch limit and force partition 2
+kafko produce -b localhost:9092 -t events -p 2 --batch-size 262144 < events.jsonl
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `--linger-ms` | `5` | Wait up to this many milliseconds for more records. Valid range is 0 to 60000. |
+| `--batch-size` | `1000000` | Maximum encoded bytes per partition batch before compression, including overhead. Minimum 512. A single oversized record fails. |
+| `--acks` | `all` | Wait for all in-sync replicas and use idempotent writes. `leader` and `none` disable idempotence. With `none` the broker sends no acknowledgement. |
+| `--compression` | `none` | Also accepts `lz4`, `snappy`, `gzip` and `zstd`. |
+
+With `--acks all` on modern Kafka, the producer can keep up to five requests in flight per broker while preserving order within each partition. Keys select partitions by hash. Unkeyed records use sticky partitioning. The producer applies backpressure at 50,000 queued records or 64 MiB of record data. A failed read still flushes previously submitted records. Delivery failures return a nonzero exit status and a partial count. Check that count before replaying an input file.
+
+`consume` reuses decoded batches, buffers redirected output and flushes after each fetch so a live pipe receives sparse events promptly. `-n N` stops at exactly N messages, even partway through a batch. Pretty output honors `NO_COLOR`.
+
+---
+
 ## Profiles
 
 Drop a TOML file at `$XDG_CONFIG_HOME/kafko/config.toml` (default `~/.config/kafko/config.toml`):
@@ -184,7 +212,7 @@ Run `kafko <cmd> --help` for the full flag set.
 | Format | Description |
 |---|---|
 | `raw` (default) | Value bytes, optional key + tab + value, headers in `[k=v,…]` |
-| `json` | Newline-delimited JSON. Add `--pretty` for indent + ANSI colors (chroma) |
+| `json` | Newline-delimited JSON. Add `--pretty` for indent + ANSI colors on terminals |
 | `hex` | Hex-encoded value (and key with `-K`) |
 | `base64` | Base64-encoded value (and key with `-K`) |
 | `msgpack` | Decode MessagePack and render as JSON |
@@ -257,6 +285,28 @@ docker run --rm -it \
   -v $HOME/.config/kafko:/home/nonroot/.config/kafko:ro \
   -e XDG_CONFIG_HOME=/home/nonroot/.config \
   ghcr.io/darioajr/kafko:latest -c staging topics list
+```
+
+---
+
+## Benchmarks
+
+On a single Kafka 4.3.1 broker in Podman on macOS arm64, kafko took **21% less time to consume** and **35% less time to produce with LZ4** than kcat. Uncompressed produce times were effectively tied. The Go consumer used more memory.
+
+| Scenario | kafko 0.5.0 (Go) | kcat 1.7.0 | kafko-rs 0.2.0 |
+|---|---:|---:|---:|
+| Metadata | 7.4 ms | 85.9 ms | 6.0 ms |
+| Consume 1M | 421.3 ms | 534.8 ms | 425.0 ms |
+| Produce 200k | 172.6 ms | 172.4 ms | 175.5 ms |
+| Produce 200k with LZ4 | 56.0 ms | 86.3 ms | 72.8 ms |
+| Peak RSS during consume | 30.7 MiB | 24.6 MiB | 15.7 MiB |
+
+Mean of five timed runs after a warm-up, with three partitions, 100-byte values and `acks=all`. RSS comes from a separate run. See the [benchmark guide](bench/README.md) for prerequisites, variance, Java results and the comparison with the previous Go version.
+
+```sh
+make kafka-up
+make bench       # writes bench/results/summary.md and per-scenario JSON
+make kafka-down
 ```
 
 ---

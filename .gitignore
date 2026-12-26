@@ -34,3 +34,6 @@ go.work.sum
 
 # Claude
 .claude
+
+# Local Kafka benchmarks
+/bench/results/

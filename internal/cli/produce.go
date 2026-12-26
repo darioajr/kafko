@@ -2,9 +2,13 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"fmt"
-	"os"
+	"io"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/darioajr/kafko/internal/kafka"
 	"github.com/spf13/cobra"
@@ -19,6 +23,8 @@ type produceFlags struct {
 	acks        string
 	compression string
 	partition   int32
+	lingerMS    int
+	batchSize   int32
 }
 
 func newProduceCmd() *cobra.Command {
@@ -36,6 +42,13 @@ func newProduceCmd() *cobra.Command {
 				return fmt.Errorf("--topic is required")
 			}
 
+			if f.batchSize < 512 {
+				return fmt.Errorf("--batch-size must be at least 512 bytes")
+			}
+			if f.lingerMS < 0 || f.lingerMS > 60_000 {
+				return fmt.Errorf("--linger-ms must be between 0 and 60000")
+			}
+
 			ctx, cancel := signalContext()
 			defer cancel()
 
@@ -44,8 +57,11 @@ func newProduceCmd() *cobra.Command {
 				return err
 			}
 			c, err := kafka.NewProducer(clientOpts, kafka.ProducerOptions{
-				RequiredAcks: f.acks,
-				Compression:  f.compression,
+				RequiredAcks:    f.acks,
+				Compression:     f.compression,
+				Linger:          time.Duration(f.lingerMS) * time.Millisecond,
+				BatchBytes:      f.batchSize,
+				ManualPartition: f.partition >= 0,
 			})
 			if err != nil {
 				return err
@@ -57,20 +73,11 @@ func newProduceCmd() *cobra.Command {
 				return err
 			}
 
-			scanner := bufio.NewScanner(cmd.InOrStdin())
-			scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-			var lines int
-			for scanner.Scan() {
-				rec := buildRecord(scanner.Bytes(), f, hdrs)
-				if err := kafka.ProduceSync(ctx, c, rec); err != nil {
-					return fmt.Errorf("produce: %w", err)
-				}
-				lines++
+			lines, err := produceInput(ctx, c, cmd.InOrStdin(), f, hdrs)
+			if err != nil {
+				return err
 			}
-			if err := scanner.Err(); err != nil {
-				return fmt.Errorf("read stdin: %w", err)
-			}
-			fmt.Fprintf(os.Stderr, "kafko: produced %d messages to %s\n", lines, f.topic)
+			fmt.Fprintf(cmd.ErrOrStderr(), "kafko: produced %d messages to %s\n", lines, f.topic)
 			return nil
 		},
 	}
@@ -82,11 +89,97 @@ func newProduceCmd() *cobra.Command {
 	pf.StringSliceVarP(&f.headers, "header", "H", nil, "header in key=value form (repeatable)")
 	pf.StringVar(&f.acks, "acks", "all", "required acks: all|leader|none")
 	pf.StringVar(&f.compression, "compression", "", "compression: none|gzip|snappy|lz4|zstd")
+	pf.IntVar(&f.lingerMS, "linger-ms", 5, "maximum wait for more records in a batch, in milliseconds (0 disables waiting)")
+	pf.Int32Var(&f.batchSize, "batch-size", 1_000_000, "maximum uncompressed batch size per partition in bytes (minimum 512)")
 	pf.Int32VarP(&f.partition, "partition", "p", -1, "force partition (default: hash by key)")
 
 	return cmd
 }
 
+// Read complete lines together without holding back interactive input. The
+// scanner may reuse its backing array while Kafka still owns earlier records.
+func scanLines(data []byte, atEOF bool) (int, []byte, error) {
+	if n := bytes.LastIndexByte(data, '\n') + 1; n > 0 {
+		return n, data[:n], nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}
+
+func produceInput(ctx context.Context, c *kgo.Client, in io.Reader, f *produceFlags, hdrs []kgo.RecordHeader) (int, error) {
+	// A delivery failure or signal must be able to stop a producer waiting
+	// on a still-open pipe. Only the reader goroutine touches stdin.
+	readCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	chunks := make(chan []byte, 2)
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 64<<10), 16<<20)
+	scanner.Split(scanLines)
+	go func() {
+		defer close(chunks)
+		for scanner.Scan() {
+			select {
+			case chunks <- bytes.Clone(scanner.Bytes()):
+			case <-readCtx.Done():
+				return
+			}
+		}
+	}()
+
+	var sent, delivered int
+	var pending sync.WaitGroup
+	var deliveryErr error
+	// franz-go serializes callbacks, including errors before buffering
+	// (which Flush alone does not wait for).
+	onDelivery := func(_ *kgo.Record, err error) {
+		if err == nil {
+			delivered++
+		} else if deliveryErr == nil {
+			deliveryErr = err
+			stop()
+		}
+		pending.Done()
+	}
+	var inputErr error
+read:
+	for {
+		select {
+		case <-readCtx.Done():
+			break read
+		case chunk, ok := <-chunks:
+			if !ok {
+				inputErr = scanner.Err()
+				break read
+			}
+			for line := range bytes.Lines(chunk) {
+				if readCtx.Err() != nil {
+					break read
+				}
+				line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+				sent++
+				pending.Add(1)
+				c.Produce(ctx, buildRecord(line, f, hdrs), onDelivery)
+			}
+		}
+	}
+
+	// Even a failed read must drain records already submitted.
+	if err := c.Flush(ctx); err != nil {
+		return 0, fmt.Errorf("flush: %w", err)
+	}
+	pending.Wait()
+	if deliveryErr != nil {
+		return delivered, fmt.Errorf("produce: %w (%d of %d messages delivered)", deliveryErr, delivered, sent)
+	}
+	if inputErr != nil {
+		return delivered, fmt.Errorf("read stdin: %w (%d messages delivered)", inputErr, delivered)
+	}
+	return delivered, ctx.Err()
+}
+
+// buildRecord borrows line from an immutable input chunk until delivery.
 func buildRecord(line []byte, f *produceFlags, hdrs []kgo.RecordHeader) *kgo.Record {
 	rec := &kgo.Record{Topic: f.topic, Headers: hdrs}
 	if f.partition >= 0 {
@@ -97,15 +190,16 @@ func buildRecord(line []byte, f *produceFlags, hdrs []kgo.RecordHeader) *kgo.Rec
 		if sep == "" {
 			sep = "\t"
 		}
-		idx := strings.Index(string(line), sep)
-		if idx < 0 {
-			rec.Value = append([]byte(nil), line...)
-		} else {
-			rec.Key = append([]byte(nil), line[:idx]...)
-			rec.Value = append([]byte(nil), line[idx+len(sep):]...)
+		if key, value, found := bytes.Cut(line, []byte(sep)); found {
+			if len(key) > 0 {
+				rec.Key = key
+			}
+			line = value
 		}
-	} else {
-		rec.Value = append([]byte(nil), line...)
+	}
+	// Preserve null values for empty lines and keyed tombstones.
+	if len(line) > 0 {
+		rec.Value = line
 	}
 	return rec
 }

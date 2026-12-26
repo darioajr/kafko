@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -10,15 +11,28 @@ import (
 // ProducerOptions configures NewProducer. The "leader" and "none" ack modes
 // disable idempotent writes (kgo's idempotent producer requires AllISRAcks).
 type ProducerOptions struct {
-	RequiredAcks string // all|leader|none (default: all)
-	Compression  string // none|gzip|snappy|lz4|zstd (default: none)
+	RequiredAcks    string // all|leader|none (default: all)
+	Compression     string // none|gzip|snappy|lz4|zstd (default: none)
+	Linger          time.Duration
+	BatchBytes      int32
+	ManualPartition bool
 }
 
 // NewProducer builds a *kgo.Client tuned for producing. It returns an error
 // for unknown RequiredAcks or Compression values, or for any error surfaced
 // by NewClient.
 func NewProducer(client ClientOptions, p ProducerOptions) (*kgo.Client, error) {
-	var extra []kgo.Opt
+	extra := []kgo.Opt{
+		kgo.ProducerLinger(p.Linger),
+		// Bound large inputs as well as franz-go's default 50,000 record limit.
+		kgo.MaxBufferedBytes(64 << 20),
+	}
+	if p.BatchBytes != 0 {
+		extra = append(extra, kgo.ProducerBatchMaxBytes(p.BatchBytes))
+	}
+	if p.ManualPartition {
+		extra = append(extra, kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	}
 
 	switch p.RequiredAcks {
 	case "", "all":

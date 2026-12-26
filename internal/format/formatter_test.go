@@ -3,6 +3,7 @@ package format
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -111,5 +112,24 @@ func TestBase64Formatter(t *testing.T) {
 func TestNew_Unknown(t *testing.T) {
 	if _, err := New(Options{Format: "yaml"}); err == nil {
 		t.Fatal("expected error for unknown format")
+	}
+}
+
+func TestColorizeJSON(t *testing.T) {
+	var plain bytes.Buffer
+	data := json.RawMessage(`{"message":"escaped \"quote\" and \\ slash ☃","values":[true,null,-2.5e+3]}`)
+	if err := writeJSON(&plain, data, true); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(plain.Bytes(), []byte("\x1b")) {
+		t.Fatal("redirected pretty output contains ANSI escapes")
+	}
+	colored := colorizeJSON(plain.Bytes())
+	if !bytes.Contains(colored, []byte("\x1b[38;2;249;38;114m\"message\"")) {
+		t.Fatal("expected colored JSON key")
+	}
+	ansi := regexp.MustCompile(`\x1b\[[0-9;]+m`)
+	if got := ansi.ReplaceAll(colored, nil); !bytes.Equal(got, plain.Bytes()) {
+		t.Fatalf("highlighting changed JSON: %s", got)
 	}
 }

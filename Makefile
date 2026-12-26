@@ -108,6 +108,34 @@ else
 	goreleaser release --snapshot --clean
 endif
 
+KAFKA_IMAGE ?= docker.io/apache/kafka:4.3.1
+KAFKA_PORT  ?= 19092
+BROKERS     ?= 127.0.0.1:$(KAFKA_PORT)
+
+.PHONY: bench
+bench: build ## Compare the local build with kcat and kafko-rs (see bench/README.md)
+	BROKERS="$(BROKERS)" bench/bench.sh
+
+.PHONY: kafka-up
+kafka-up: build engine ## Start a single-node KRaft broker on 127.0.0.1:$(KAFKA_PORT)
+	$(CONTAINER_ENGINE) run -d --rm --name kafko-go-dev-kafka -p 127.0.0.1:$(KAFKA_PORT):$(KAFKA_PORT) \
+	  -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller \
+	  -e KAFKA_LISTENERS=PLAINTEXT://:$(KAFKA_PORT),CONTROLLER://:9093 \
+	  -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://127.0.0.1:$(KAFKA_PORT) \
+	  -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+	  -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT \
+	  -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093 \
+	  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 \
+	  -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 \
+	  -e KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0 \
+	  $(KAFKA_IMAGE)
+	@for i in $$(seq 1 30); do ./bin/$(BIN) --timeout 1 -b 127.0.0.1:$(KAFKA_PORT) metadata >/dev/null 2>&1 && exit 0; sleep 1; done; \
+	  echo "broker did not come up"; exit 1
+
+.PHONY: kafka-down
+kafka-down: ## Stop the dev broker
+	$(CONTAINER_ENGINE) stop kafko-go-dev-kafka
+
 .PHONY: clean
 clean: ## Remove build artifacts
 	rm -rf bin dist coverage.out .tmp $(DOCKER_CTX)

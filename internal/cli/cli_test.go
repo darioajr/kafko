@@ -244,6 +244,13 @@ func TestBuildRecord(t *testing.T) {
 		}
 	})
 
+	t.Run("keyed tombstone", func(t *testing.T) {
+		r := buildRecord([]byte("key:"), &produceFlags{includeKey: true, keySep: ":"}, nil)
+		if string(r.Key) != "key" || r.Value != nil {
+			t.Fatalf("got key=%q value=%q", r.Key, r.Value)
+		}
+	})
+
 	t.Run("forced partition", func(t *testing.T) {
 		f := &produceFlags{topic: "t", partition: 7}
 		r := buildRecord([]byte("x"), f, nil)
