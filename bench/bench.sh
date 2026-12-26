@@ -17,6 +17,7 @@ PRODUCE_N=${PRODUCE_N:-200000}    # records written per produce run
 VALUE_SIZE=${VALUE_SIZE:-100}    # bytes per record value
 PARTITIONS=${PARTITIONS:-3}
 RUNS=${RUNS:-5}
+EXTENDED=${EXTENDED:-0}
 OUT=${OUT:-bench/results}
 TOOLS=${TOOLS:-"./bin/kafko kcat kafko-rs"}
 # Set to the broker's container name (e.g. kafko-go-dev-kafka) to also measure the
@@ -82,6 +83,33 @@ command_line() { printf '%q ' "$@"; }
 jvm() {
   command_line "$ENGINE" exec ${1:+"$1"} "$JVM_CONTAINER" "/opt/kafka/bin/$2" --bootstrap-server "$JVM_BROKERS"
 }
+cmd_startup() {
+  case ${1##*/} in
+    jvm-console) command_line "$ENGINE" exec "$JVM_CONTAINER" /opt/kafka/bin/kafka-topics.sh --version ;;
+    kcat) command_line "$1" -V ;;
+    *) command_line "$1" version ;;
+  esac
+}
+cmd_json() {
+  case ${1##*/} in
+    jvm-console) return 0 ;;
+    kcat) command_line "$1" -b "$BROKERS" -t "$header_topic" -C -o beginning -c "$CONSUME_N" -q -J ;;
+    *) command_line "$1" -b "$BROKERS" consume -t "$header_topic" --from-beginning -n "$CONSUME_N" -f json -H ;;
+  esac
+}
+cmd_commit() {
+  # A unique group per invocation ensures the warm-up cannot advance a timed run.
+  case ${1##*/} in
+    jvm-console) cmd_consume "$1"; printf '%s' '--consumer-property enable.auto.commit=true --group ' ;;
+    kcat) command_line "$1" -b "$BROKERS" -q -c "$CONSUME_N" -X auto.offset.reset=earliest -G ;;
+    *)
+      if ! "$1" consume --help | grep -E -- '--commit(\[| |$)' >/dev/null; then return 0; fi
+      cmd_consume "$1"; printf '%s' '--commit -G ' ;;
+  esac
+  # shellcheck disable=SC2016 # Expand in the timed shell.
+  printf 'bench-%s-$$-$RANDOM ' "$run_id"
+  if [ "${1##*/}" = kcat ]; then command_line "$consume_topic"; fi
+}
 cmd_metadata() {
   case ${1##*/} in
     jvm-console) return 0 ;;
@@ -103,6 +131,14 @@ cmd_produce() {
     kcat) command_line "$1" -b "$BROKERS" -t "$produce_topic" -P -X acks=all -z "$codec" ;;
     *) command_line "$1" -b "$BROKERS" produce -t "$produce_topic" --acks all --compression "$codec" ;;
   esac
+  if [ "${3:-}" = headers ]; then
+    if [ "$1" = jvm-console ]; then
+      command_line --property parse.headers=true
+      printf '< %q' "$work/headers.txt"
+      return
+    fi
+    command_line -H a=1 -H b=x -H a=2
+  fi
   printf '< %q' "$work/produce.txt"
 }
 
@@ -122,6 +158,7 @@ for t in "${available[@]}"; do
 done
 
 # bench <scenario> [label] [extra args for its cmd_ function]
+scenarios=()
 bench() {
   local name=$1 out=${2:-$1}
   shift; [ $# -gt 0 ] && shift
@@ -133,6 +170,7 @@ bench() {
   done
   [ ${#args[@]} -gt 0 ] || return 0
   echo
+  scenarios+=("$out")
   echo "== $out"
   hyperfine --shell=bash --warmup 1 --runs "$RUNS" --style basic \
     --export-markdown "$OUT/$out.md" --export-json "$OUT/$out.json" "${args[@]}"
@@ -142,6 +180,17 @@ bench metadata
 bench consume
 bench produce
 bench produce produce-lz4 lz4
+if [ "$EXTENDED" = 1 ]; then
+  header_topic="bench-headers-$run_id"
+  ./bin/kafko -b "$BROKERS" topics create "$header_topic" -p "$PARTITIONS" >/dev/null
+  topics+=("$header_topic")
+  ./bin/kafko -b "$BROKERS" produce -t "$header_topic" -H a=1 -H b=x -H a=2 < "$work/consume.txt"
+  awk '{print "a:1,b:x,a:2\t" $0}' "$work/produce.txt" > "$work/headers.txt"
+  bench startup
+  bench produce produce-headers none headers
+  bench json consume-json-headers
+  bench commit consume-commit
+fi
 
 # Peak resident memory of one consume run per tool.
 peak_rss_mb() {
@@ -231,7 +280,7 @@ cat "$OUT/resources.md"
   echo "- Tools: ${labels[*]}"
   echo "- Timer: $(hyperfine --version)"
   echo "- Runs: $RUNS (+1 warm-up)"
-  for s in metadata consume produce produce-lz4; do echo; echo "## $s"; echo; cat "$OUT/$s.md"; done
+  for s in "${scenarios[@]}"; do echo; echo "## $s"; echo; cat "$OUT/$s.md"; done
   echo; echo "## resources"; echo; cat "$OUT/resources.md"
 } > "$OUT/summary.md"
 echo

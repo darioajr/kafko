@@ -139,3 +139,36 @@ kafka-down: ## Stop the dev broker
 .PHONY: clean
 clean: ## Remove build artifacts
 	rm -rf bin dist coverage.out .tmp $(DOCKER_CTX)
+
+GOFIPS140_MODULE ?= certified
+RUST_BIN ?= kafko-rs
+
+.PHONY: enterprise
+enterprise: ## Build OIDC, Kerberos and a frozen Go cryptographic module
+	@mkdir -p bin
+	CGO_ENABLED=0 GOFIPS140=$(GOFIPS140_MODULE) go build -tags enterprise -trimpath \
+	  -ldflags="$(LDFLAGS)" -o bin/kafko-enterprise ./cmd/kafko
+
+.PHONY: docker-ubi
+docker-ubi: engine ## Build the non-root enterprise UBI 9 image
+	@mkdir -p .tmp/ubi/$(DOCKER_PLATFORM)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(HOST_ARCH) GOFIPS140=$(GOFIPS140_MODULE) \
+	  go build -tags enterprise -trimpath -ldflags="$(LDFLAGS)" \
+	  -o .tmp/ubi/$(DOCKER_PLATFORM)/kafko-enterprise ./cmd/kafko
+	@cp Dockerfile.ubi .tmp/ubi/Dockerfile
+	$(CONTAINER_ENGINE) build --build-arg TARGETPLATFORM=$(DOCKER_PLATFORM) \
+	  -t kafko:ubi-local .tmp/ubi
+
+.PHONY: interop
+interop: build engine ## Test Java and Rust interoperability with the local broker
+	ENGINE="$(CONTAINER_ENGINE)" BROKERS="$(BROKERS)" RUST_BIN="$(RUST_BIN)" python3 tests/interop.py
+
+.PHONY: test-enterprise
+test-enterprise: ## Exercise enterprise authentication and fail-closed FIPS policy
+	go test -race -tags enterprise ./...
+	GODEBUG=fips140=off go test -count=1 ./internal/kafka -run TestFIPSPolicy
+	KAFKO_TEST_REQUIRE_FIPS=1 GOFIPS140=$(GOFIPS140_MODULE) go test -count=1 -tags enterprise ./internal/kafka -run 'TestFIPSPolicy|TestIsolatedMTLS|TestOIDC'
+
+.PHONY: test-kerberos
+test-kerberos: ## Test cache and keytab against an isolated local MIT KDC
+	tests/kerberos.sh

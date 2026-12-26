@@ -1,0 +1,6 @@
+# Build the Linux binary with "make docker-ubi" for the target architecture.
+FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
+ARG TARGETPLATFORM
+COPY ${TARGETPLATFORM}/kafko-enterprise /usr/local/bin/kafko
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/kafko"]

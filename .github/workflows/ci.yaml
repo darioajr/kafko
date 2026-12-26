@@ -80,3 +80,37 @@ jobs:
             done
           done
           /tmp/kafko_linux_amd64 version
+
+  enterprise:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y krb5-kdc krb5-admin-server krb5-user
+      - run: make enterprise test-enterprise test-kerberos
+      - run: go vet -tags enterprise ./...
+      - run: make docker docker-ubi
+      - run: docker run --rm kafko:latest version && docker run --rm kafko:ubi-local version
+
+  interoperability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/checkout@v6
+        with:
+          repository: darioajr/kafko-rs
+          ref: 0d009caf1c8db674a379b1359e365cf589e5a9ae # v0.3.0
+          path: .tmp/kafko-rs
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --manifest-path .tmp/kafko-rs/Cargo.toml
+      - run: make kafka-up
+      - run: make interop RUST_BIN=.tmp/kafko-rs/target/debug/kafko-rs
+      - if: always()
+        run: make kafka-down

@@ -3,8 +3,8 @@
 # pass. For local `make docker`, the Makefile mirrors this layout so the
 # same Dockerfile works in both flows.
 
-FROM alpine:3.22 AS certs
-RUN apk add --no-cache ca-certificates
+# Alpine ships the CA bundle. Copy it without running target-architecture tools.
+FROM docker.io/library/alpine:3.22 AS certs
 
 FROM scratch
 ARG TARGETPLATFORM
