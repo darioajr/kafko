@@ -13,7 +13,9 @@ import (
 	"github.com/darioajr/kafko/internal/format"
 	"github.com/darioajr/kafko/internal/kafka"
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
 func TestTimestampAndHeaders(t *testing.T) {
@@ -139,5 +141,54 @@ func TestRevocationDropsOnlyRevokedPositions(t *testing.T) {
 	o.forget(t.Context(), nil, map[string][]int32{"topic": {1}})
 	if len(o.last) != 1 || o.last[partition{"topic", 0}].Offset != 70 {
 		t.Fatal(o.last)
+	}
+}
+
+func TestRejectedOffsetCommit(t *testing.T) {
+	cluster := newKfakeCluster(t, "events")
+	addrs := cluster.ListenAddrs()
+	if _, _, err := runCLI(t, addrs, "one\ntwo\n", "produce", "-t", "events"); err != nil {
+		t.Fatal(err)
+	}
+	cluster.ControlKey(int16(kmsg.OffsetCommit), func(request kmsg.Request) (kmsg.Response, error, bool) {
+		cluster.KeepControl()
+		req := request.(*kmsg.OffsetCommitRequest)
+		resp := req.ResponseKind().(*kmsg.OffsetCommitResponse)
+		for _, topic := range req.Topics {
+			r := kmsg.NewOffsetCommitResponseTopic()
+			r.Topic, r.TopicID = topic.Topic, topic.TopicID
+			for _, part := range topic.Partitions {
+				p := kmsg.NewOffsetCommitResponseTopicPartition()
+				p.Partition, p.ErrorCode = part.Partition, kerr.GroupAuthorizationFailed.Code
+				r.Partitions = append(r.Partitions, p)
+			}
+			resp.Topics = append(resp.Topics, r)
+		}
+		return resp, nil, true
+	})
+	for _, mode := range []string{"--commit", "--auto-commit"} {
+		out, _, err := runCLI(t, addrs, "", "consume", "-t", "events", "-G", "denied", "--from-beginning", mode, "-n", "1")
+		if !errors.Is(err, kerr.GroupAuthorizationFailed) || out != "one\n" {
+			t.Fatalf("%s: output %q, commit error %v", mode, out, err)
+		}
+	}
+}
+
+func TestBinaryHeadersRoundTrip(t *testing.T) {
+	addrs := newKfakeCluster(t, "events").ListenAddrs()
+	c, err := kgo.NewClient(kgo.SeedBrokers(addrs...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	r := &kgo.Record{Topic: "events", Headers: []kgo.RecordHeader{
+		{Key: "a"}, {Key: "b", Value: []byte{}}, {Key: "a", Value: []byte{0xff}},
+	}}
+	if err := c.ProduceSync(t.Context(), r).FirstErr(); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := runCLI(t, addrs, "", "consume", "-t", "events", "--from-beginning", "-n", "1", "-H", "-f", "json")
+	if err != nil || !strings.Contains(out, `"header_entries":[{"key":"a","value_base64":null},{"key":"b","value_base64":""},{"key":"a","value_base64":"/w=="}]`) {
+		t.Fatalf("headers: %s, %v", out, err)
 	}
 }
