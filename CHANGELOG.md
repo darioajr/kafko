@@ -2,6 +2,19 @@
 
 All notable changes to kafko will be documented in this file.
 
+## [0.5.0] - 2026-12-26
+
+### 📚 Documentation
+
+- Update CHANGELOG.md for v0.4.1
+([fdf8dbb](https://github.com/darioajr/kafko/commit/fdf8dbbaa4c9cfbfaa8cd97debd9eba370b1e66f))
+
+### 🚀 Features
+
+- Batch Kafka writes and reuse consumer buffers
+Add --linger-ms and --batch-size, honor explicit partitions, and stop consumption exactly at the requested limit. Reduce startup overhead and document reproducible benchmarks against kcat, kafko-rs and the Java clients.
+([adc51a7](https://github.com/darioajr/kafko/commit/adc51a700e5f83ac482517652544d1472bb5f80c))
+
 ## [0.4.1] - 2026-11-20
 
 ### 🐛 Bug Fixes
