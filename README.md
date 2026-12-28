@@ -44,7 +44,7 @@ A modern, container-friendly Kafka CLI written in Go. Produce, consume, and insp
 | Config profiles | `-F` file | TOML profiles (`~/.config/kafko/config.toml`) |
 | Output formats | raw, JSON | raw, JSON (pretty + colored), hex, base64, **MessagePack**, **Protobuf** |
 | Interactive mode | — | **TUI** (bubbletea) |
-| Auth | SASL, TLS | SASL (PLAIN / SCRAM 256/512), TLS, mTLS |
+| Auth | SASL, TLS | TLS, mTLS, PLAIN, SCRAM, OAUTHBEARER, enterprise OIDC and GSSAPI |
 
 ---
 
@@ -109,6 +109,8 @@ Grab the archive for your OS/arch from the [releases page](https://github.com/da
 
 ## Quick start
 
+See the [step-by-step tutorial](docs/tutorial.md) for a disposable local broker, offset checks, authentication and interoperability tests. Build from the checkout for features added after v0.5.0.
+
 ```sh
 # tail a topic from the latest offset
 kafko consume -b localhost:9092 -t orders
@@ -145,14 +147,32 @@ kafko produce -b localhost:9092 -t events -p 2 --batch-size 262144 < events.json
 
 | Option | Default | Effect |
 |---|---|---|
+| `--timestamp-ms`, `--timestamp` | current time | Apply a nonnegative Unix timestamp in milliseconds to every line. Zero is the Unix epoch. Check [broker timestamp and retention policies](docs/tutorial.md#replay-with-an-explicit-creation-time). |
 | `--linger-ms` | `5` | Wait up to this many milliseconds for more records. Valid range is 0 to 60000. |
 | `--batch-size` | `1000000` | Maximum encoded bytes per partition batch before compression, including overhead. Minimum 512. A single oversized record fails. |
 | `--acks` | `all` | Wait for all in-sync replicas and use idempotent writes. `leader` and `none` disable idempotence. With `none` the broker sends no acknowledgement. |
 | `--compression` | `none` | Also accepts `lz4`, `snappy`, `gzip` and `zstd`. |
 
-With `--acks all` on modern Kafka, the producer can keep up to five requests in flight per broker while preserving order within each partition. Keys select partitions by hash. Unkeyed records use sticky partitioning. The producer applies backpressure at 50,000 queued records or 64 MiB of record data. A failed read still flushes previously submitted records. Delivery failures return a nonzero exit status and a partial count. Check that count before replaying an input file.
+With `--acks all` on modern Kafka, the producer can keep up to five requests in flight per broker while preserving order within each partition. Keys select partitions by hash. Unkeyed records use sticky partitioning. The producer applies backpressure at 50,000 queued records or 64 MiB of record data. A failed read still flushes previously submitted records. On Ctrl+C or SIGTERM the producer stops taking input and allows up to ten seconds for outstanding deliveries. An interrupted command reports a failure even when all submitted records were delivered, as stdin may still contain unread lines. Delivery failures return a nonzero exit status and a partial count. Check that count before replaying an input file.
 
 `consume` reuses decoded batches, buffers redirected output and flushes after each fetch so a live pipe receives sparse events promptly. `-n N` stops at exactly N messages, even partway through a batch. Pretty output honors `NO_COLOR`.
+
+---
+
+## Consumer groups and lag
+
+```sh
+# On a fresh group, print one record and commit its next offset
+kafko consume -t orders -G reader --from-beginning -n 1 --commit
+kafko groups describe reader
+
+# Resume and checkpoint after each flushed fetch
+kafko consume -t orders -G reader --auto-commit
+```
+
+By default, even `-G` alone leaves offsets unchanged. Choose either `--commit` on controlled exit (including Ctrl+C and SIGTERM) or `--auto-commit` during consumption. Both require `-G` and reject a pinned partition. Only records written and flushed successfully are eligible. Output failures and partition loss can lead to replay. [See the restart example and failure semantics](docs/tutorial.md#stop-midway-through-a-batch-and-resume).
+
+`groups describe` reads members and shows `TOPIC`, `PARTITION`, `CURRENT-OFFSET`, `LOG-END-OFFSET` and `LAG` for assigned or committed partitions. A dash means unavailable, for example before a group's first commit.
 
 ---
 
@@ -184,10 +204,10 @@ Then:
 
 ```sh
 kafko -c staging consume -t orders
-KAFKO_SASL_PASSWORD=… kafko -c msk topics list
+kafko -c msk topics list
 ```
 
-CLI flags always win over profile values.
+See [examples/config.toml](examples/config.toml) for mTLS, OAuth, OIDC, Kerberos and FIPS profiles. The CLI and TUI share connection settings. Nonempty CLI strings override profile strings. TLS switches can also enable options set to false in a profile.
 
 ---
 
@@ -217,6 +237,15 @@ Run `kafko <cmd> --help` for the full flag set.
 | `base64` | Base64-encoded value (and key with `-K`) |
 | `msgpack` | Decode MessagePack and render as JSON |
 | `proto` | Decode Protobuf via descriptor file (`--proto-file`, `--proto-message`) |
+
+### Repeated headers
+
+```sh
+echo hello | kafko produce -t orders -H a=1 -H b=x -H a=2
+kafko consume -t orders --from-beginning -H -f json
+```
+
+Raw output preserves wire order. JSON, MessagePack and Protobuf render `"headers":{"a":["1","2"],"b":"x"}`. Repetition or invalid UTF-8 also adds ordered `header_entries` with base64 bytes. [See null, empty and binary examples](docs/tutorial.md#follow-a-record-through-a-local-broker).
 
 ### Protobuf example
 
@@ -258,20 +287,40 @@ kafko consume --tls --tls-ca=ca.pem -t orders
 # mTLS
 kafko consume --tls --tls-ca=ca.pem --tls-cert=client.pem --tls-key=client.key -t orders
 
+# Inject KAFKO_SASL_PASSWORD before either SASL command
 # SASL/PLAIN
-KAFKO_SASL_PASSWORD=secret kafko consume \
+kafko consume \
   --tls --sasl-mechanism=PLAIN --sasl-username=app -t orders
 
 # SASL/SCRAM-SHA-512
-KAFKO_SASL_PASSWORD=secret kafko consume \
+kafko consume \
   --tls --sasl-mechanism=SCRAM-SHA-512 --sasl-username=app -t orders
 ```
 
 ---
 
+## Build options
+
+| Target | Binary | Local image | Authentication |
+|---|---|---|---|
+| `make build` | `bin/kafko` | `make docker`, scratch | TLS, mTLS, PLAIN, SCRAM and bearer tokens |
+| `make enterprise` | `bin/kafko-enterprise` | `make docker-ubi`, UBI 9 Minimal | Standard plus OIDC client credentials and Kerberos V5 |
+
+Both builds use `CGO_ENABLED=0`. Both require verified TLS for OAUTHBEARER. Use `KAFKO_OAUTH_TOKEN` or a mounted token file. For OIDC inject `KAFKO_OAUTH_CLIENT_SECRET` and configure the client ID with `--sasl-username`.
+
+```sh
+kafko --tls --sasl-mechanism OAUTHBEARER --oauth-token-file /run/secrets/token topics list
+bin/kafko-enterprise -c oidc topics list
+bin/kafko-enterprise -c kerberos tui
+```
+
+`--tls-fips` requires verified TLS and an active frozen Go cryptographic module. The enterprise target builds with `GOFIPS140=certified` by default. Neither image uses the distribution's OpenSSL backend. Validate the deployment against its security policy. See [authentication examples and FIPS limits](docs/tutorial.md#choose-a-build).
+
+---
+
 ## Docker
 
-The image is built `FROM scratch` with CA roots and a non-root user — nothing else.
+The standard image is built `FROM scratch` with CA roots and a non-root user — nothing else.
 
 ```sh
 docker run --rm -it --network=host ghcr.io/darioajr/kafko:latest \
@@ -291,21 +340,22 @@ docker run --rm -it \
 
 ## Benchmarks
 
-On a single Kafka 4.3.1 broker in Podman on macOS arm64, kafko took **21% less time to consume** and **35% less time to produce with LZ4** than kcat. Uncompressed produce times were effectively tied. The Go consumer used more memory.
+The table compares three clients on one Kafka 4.3.1 broker in Podman on macOS arm64. Timings varied across runs, especially for uncompressed data.
 
-| Scenario | kafko 0.5.0 (Go) | kcat 1.7.0 | kafko-rs 0.2.0 |
+| Scenario | Go `87ff7cc` | kcat 1.7.0 | kafko-rs 0.3.0 |
 |---|---:|---:|---:|
-| Metadata | 7.4 ms | 85.9 ms | 6.0 ms |
-| Consume 1M | 421.3 ms | 534.8 ms | 425.0 ms |
-| Produce 200k | 172.6 ms | 172.4 ms | 175.5 ms |
-| Produce 200k with LZ4 | 56.0 ms | 86.3 ms | 72.8 ms |
-| Peak RSS during consume | 30.7 MiB | 24.6 MiB | 15.7 MiB |
+| Metadata | 12.4 ms | 101.3 ms | 9.0 ms |
+| Consume 1M | 1128.1 ms | 1220.8 ms | 1134.3 ms |
+| Produce 200k | 367.3 ms | 495.6 ms | 391.0 ms |
+| Produce 200k with LZ4 | 57.4 ms | 106.4 ms | 129.5 ms |
+| Produce 200k with headers | 199.0 ms | 211.9 ms | 217.5 ms |
+| Peak RSS during consume | 30.3 MiB | 25.5 MiB | 14.9 MiB |
 
-Mean of five timed runs after a warm-up, with three partitions, 100-byte values and `acks=all`. RSS comes from a separate run. See the [benchmark guide](bench/README.md) for prerequisites, variance, Java results and the comparison with the previous Go version.
+Mean of three timed runs after a warm-up with three partitions, 100-byte values and `acks=all`. RSS comes from a separate run. See the [benchmark guide](bench/README.md#extended-comparison-with-kafko-rs-v030) for variability, v0.5.0 and Java comparisons, startup, JSON and commits.
 
 ```sh
 make kafka-up
-make bench       # writes bench/results/summary.md and per-scenario JSON
+EXTENDED=1 make bench  # writes bench/results/summary.md and per-scenario JSON
 make kafka-down
 ```
 
@@ -321,7 +371,7 @@ make test       # unit tests with race detector
 make snapshot   # goreleaser local cross-build (linux/darwin/windows × amd64/arm64)
 ```
 
-Requires Go 1.26.11+.
+Requires Go 1.26.12+.
 
 ---
 
@@ -329,7 +379,8 @@ Requires Go 1.26.11+.
 
 - [ ] Avro decoder via Confluent Schema Registry
 - [ ] Avro decoder via Apicurio Schema Registry
-- [ ] OAUTHBEARER (incl. AWS MSK IAM)
+- [x] OAUTHBEARER with token rotation and enterprise OIDC
+- [ ] AWS MSK IAM
 - [ ] Plugin pipeline (WASM transforms on records)
 - [x] `kafko tap` — durable replicator between clusters
 - [ ] Web UI (`kafko serve`) sharing the same engine

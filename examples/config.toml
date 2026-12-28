@@ -1,7 +1,7 @@
 # kafko config — drop this at $XDG_CONFIG_HOME/kafko/config.toml
 # (defaults to ~/.config/kafko/config.toml).
 #
-# Select with `kafko -c <name> ...`. CLI flags always win over profile values.
+# Select with `kafko -c <name> ...`. CLI strings override profile strings. TLS switches are additive.
 
 default_profile = "local"
 
@@ -27,3 +27,36 @@ tls = true
 tls_ca_file   = "/etc/kafko/ca.pem"
 tls_cert_file = "/etc/kafko/client.pem"
 tls_key_file  = "/etc/kafko/client.key"
+
+# Omit oauth_token_file to use KAFKO_OAUTH_TOKEN.
+[profiles.bearer]
+brokers = ["broker.example.org:9093"]
+tls = true
+sasl_mechanism = "OAUTHBEARER"
+oauth_token_file = "/run/secrets/kafka-token"
+
+# Enterprise build. Inject KAFKO_OAUTH_CLIENT_SECRET at runtime.
+[profiles.oidc]
+brokers = ["broker.example.org:9093"]
+tls = true
+tls_ca_file = "/etc/kafko/broker-ca.pem"
+sasl_mechanism = "OAUTHBEARER"
+sasl_username = "orders-reader"
+oauth_token_url = "https://id.example.org/realms/apps/protocol/openid-connect/token"
+oauth_scope = "orders.read orders.list"
+oauth_ca_file = "/etc/kafko/id-ca.pem"
+
+# Enterprise build. Omit kerberos_keytab to read the FILE cache in KRB5CCNAME.
+[profiles.kerberos]
+brokers = ["broker.example.org:9093"]
+tls = true
+sasl_mechanism = "GSSAPI"
+kerberos_service = "kafka"
+kerberos_principal = "reader@EXAMPLE.ORG"
+kerberos_keytab = "/run/secrets/reader.keytab"
+
+# Requires an active frozen Go cryptographic module.
+[profiles.fips]
+brokers = ["broker.example.org:9093"]
+tls_fips = true
+tls_ca_file = "/etc/kafko/broker-ca.pem"
