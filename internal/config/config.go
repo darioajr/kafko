@@ -45,6 +45,10 @@ type Profile struct {
 	SASLMechanism     string   `toml:"sasl_mechanism"`
 	SASLUsername      string   `toml:"sasl_username"`
 	SASLPassword      string   `toml:"sasl_password"`
+
+	SchemaRegistryURL      string `toml:"schema_registry_url"`
+	SchemaRegistryUsername string `toml:"schema_registry_username"`
+	SchemaRegistryCAFile   string `toml:"schema_registry_ca_file"`
 }
 
 // File is the parsed config.toml. DefaultProfile names the profile used when
