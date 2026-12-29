@@ -55,6 +55,15 @@ kerberos_service = "kafka"
 kerberos_principal = "reader@EXAMPLE.ORG"
 kerberos_keytab = "/run/secrets/reader.keytab"
 
+# Used by -f avro. Inject KAFKO_SCHEMA_REGISTRY_PASSWORD at runtime,
+# or omit the username and set KAFKO_SCHEMA_REGISTRY_TOKEN.
+[profiles.avro]
+brokers = ["broker.example.org:9093"]
+tls = true
+schema_registry_url = "https://registry.example.org"
+schema_registry_username = "orders-reader"
+schema_registry_ca_file = "/etc/kafko/registry-ca.pem"
+
 # Requires an active frozen Go cryptographic module.
 [profiles.fips]
 brokers = ["broker.example.org:9093"]

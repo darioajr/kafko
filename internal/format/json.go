@@ -19,7 +19,7 @@ type jsonRecord struct {
 	Partition     int32          `json:"partition"`
 	Offset        int64          `json:"offset"`
 	Timestamp     int64          `json:"timestamp_ms"`
-	Key           string         `json:"key,omitempty"`
+	Key           any            `json:"key,omitempty"`
 	Value         any            `json:"value"`
 	Headers       map[string]any `json:"headers,omitempty"`
 	HeaderEntries []headerEntry  `json:"header_entries,omitempty"`
@@ -31,13 +31,21 @@ func (f *jsonFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 		Partition: r.Partition,
 		Offset:    r.Offset,
 		Timestamp: r.Timestamp.UnixMilli(),
-		Key:       string(r.Key),
+		Key:       keyAsJSON(r.Key),
 		Value:     valueAsJSON(r.Value),
 	}
 	if f.opts.Headers {
 		rec.setHeaders(r.Headers)
 	}
 	return writeJSON(w, rec, f.opts.Pretty)
+}
+
+// keyAsJSON returns nil for an empty key so that omitempty drops it.
+func keyAsJSON(k []byte) any {
+	if len(k) == 0 {
+		return nil
+	}
+	return string(k)
 }
 
 // valueAsJSON returns the raw value as JSON if it parses; otherwise as a string.

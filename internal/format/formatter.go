@@ -5,14 +5,15 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/twmb/avro"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 // Options selects an output format and tunes how each record is rendered.
 // An empty KeySeparator defaults to "\t" inside New.
 type Options struct {
-	Format       string // raw|json|hex|base64|msgpack|proto
-	Pretty       bool   // colorize+indent (json/msgpack/proto)
+	Format       string // raw|json|hex|base64|msgpack|proto|avro
+	Pretty       bool   // colorize+indent (json/msgpack/proto/avro)
 	IncludeKey   bool
 	KeySeparator string
 	Headers      bool
@@ -21,6 +22,10 @@ type Options struct {
 	// Proto-specific options.
 	ProtoFile    string // path to a FileDescriptorSet (.desc / .pb)
 	ProtoMessage string // fully-qualified message name
+
+	// Avro-specific options.
+	AvroSchema func(id int) (*avro.Schema, error) // resolves a registry schema ID
+	AvroKey    bool                               // also decode the key
 }
 
 // Formatter writes a single Kafka record in the chosen output shape.
@@ -30,8 +35,8 @@ type Formatter interface {
 }
 
 // New returns the Formatter that matches opts.Format. It returns an error
-// for unknown formats or for "proto" when the descriptor file or message
-// name is missing or invalid.
+// for unknown formats, for "proto" when the descriptor file or message name is
+// missing or invalid, and for "avro" without a schema resolver.
 func New(opts Options) (Formatter, error) {
 	if opts.KeySeparator == "" {
 		opts.KeySeparator = "\t"
@@ -49,7 +54,9 @@ func New(opts Options) (Formatter, error) {
 		return &msgpackFormatter{opts: opts}, nil
 	case "proto":
 		return newProtoFormatter(opts)
+	case "avro":
+		return newAvroFormatter(opts)
 	default:
-		return nil, fmt.Errorf("unsupported format %q (use raw|json|hex|base64|msgpack|proto)", opts.Format)
+		return nil, fmt.Errorf("unsupported format %q (use raw|json|hex|base64|msgpack|proto|avro)", opts.Format)
 	}
 }

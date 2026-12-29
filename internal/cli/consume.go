@@ -10,6 +10,7 @@ import (
 	"github.com/darioajr/kafko/internal/format"
 	"github.com/darioajr/kafko/internal/kafka"
 	"github.com/spf13/cobra"
+	"github.com/twmb/avro"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -29,6 +30,8 @@ type consumeFlags struct {
 	limit              int64
 	protoFile          string
 	protoMessage       string
+	registry           registryFlags
+	avroKey            bool
 }
 
 func newConsumeCmd() *cobra.Command {
@@ -44,7 +47,8 @@ func newConsumeCmd() *cobra.Command {
   kafko consume -t orders -f json --pretty
   kafko consume -t binary -f hex
   kafko consume -t events -f msgpack --pretty
-  kafko consume -t orders -f proto --proto-file=order.desc --proto-message=Order`,
+  kafko consume -t orders -f proto --proto-file=order.desc --proto-message=Order
+  kafko consume -t orders -f avro --schema-registry=http://localhost:8081`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if len(f.topics) == 0 {
 				return fmt.Errorf("at least one --topic is required")
@@ -52,6 +56,9 @@ func newConsumeCmd() *cobra.Command {
 
 			if (f.commit || f.autoCommit) && (f.group == "" || f.partition >= 0) {
 				return fmt.Errorf("offset commits require --group without --partition")
+			}
+			if f.avroKey && f.format != "avro" {
+				return fmt.Errorf("--avro-key requires --format avro")
 			}
 			ctx, cancel := signalContext()
 			defer cancel()
@@ -81,7 +88,7 @@ func newConsumeCmd() *cobra.Command {
 			}
 			defer c.CloseAllowingRebalance()
 
-			fmtter, err := format.New(format.Options{
+			fmtOpts := format.Options{
 				Format:       f.format,
 				Pretty:       f.pretty,
 				IncludeKey:   f.includeKey,
@@ -90,7 +97,18 @@ func newConsumeCmd() *cobra.Command {
 				Metadata:     f.metadata,
 				ProtoFile:    f.protoFile,
 				ProtoMessage: f.protoMessage,
-			})
+				AvroKey:      f.avroKey,
+			}
+			if f.format == "avro" {
+				registry, err := f.registry.open()
+				if err != nil {
+					return err
+				}
+				fmtOpts.AvroSchema = func(id int) (*avro.Schema, error) {
+					return registry.AvroByID(ctx, id)
+				}
+			}
+			fmtter, err := format.New(fmtOpts)
 			if err != nil {
 				return err
 			}
@@ -108,8 +126,8 @@ func newConsumeCmd() *cobra.Command {
 	pf.BoolVar(&f.fromBeginning, "from-beginning", false, "start at the earliest offset")
 	pf.Int32VarP(&f.partition, "partition", "p", -1, "partition (use with --offset)")
 	pf.Int64VarP(&f.offset, "offset", "o", -1, "explicit starting offset (use with --partition)")
-	pf.StringVarP(&f.format, "format", "f", "raw", "output format: raw|json|hex|base64|msgpack|proto")
-	pf.BoolVar(&f.pretty, "pretty", false, "pretty-print + colorize JSON output (json/msgpack/proto)")
+	pf.StringVarP(&f.format, "format", "f", "raw", "output format: raw|json|hex|base64|msgpack|proto|avro")
+	pf.BoolVar(&f.pretty, "pretty", false, "pretty-print + colorize JSON output (json/msgpack/proto/avro)")
 	pf.BoolVarP(&f.includeKey, "key", "K", false, "include record key in output")
 	pf.StringVar(&f.keySep, "key-separator", "\t", "separator between key and value")
 	pf.BoolVarP(&f.headers, "headers", "H", false, "include record headers")
@@ -117,6 +135,8 @@ func newConsumeCmd() *cobra.Command {
 	pf.Int64VarP(&f.limit, "limit", "n", 0, "stop after N messages (0 = unlimited)")
 	pf.StringVar(&f.protoFile, "proto-file", "", "path to a .proto descriptor set (for -f proto)")
 	pf.StringVar(&f.protoMessage, "proto-message", "", "fully-qualified protobuf message name (for -f proto)")
+	pf.BoolVar(&f.avroKey, "avro-key", false, "decode the key as registry-framed Avro too (for -f avro)")
+	f.registry.register(cmd)
 
 	return cmd
 }
