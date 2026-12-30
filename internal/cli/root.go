@@ -77,7 +77,7 @@ No JVM, no librdkafka — just a single static binary.`,
 	pf.StringVar(&globalOpts.SASLUsername, "sasl-username", "", "SASL username or OIDC client ID")
 	pf.StringVar(&globalOpts.SASLPassword, "sasl-password", "", "legacy password option, prefer KAFKO_SASL_PASSWORD")
 	pf.IntVar(&globalOpts.Timeout, "timeout", 30, "command timeout in seconds (admin ops)")
-	pf.BoolVarP(&globalOpts.Verbose, "verbose", "v", false, "verbose output")
+	pf.BoolVarP(&globalOpts.Verbose, "verbose", "v", false, "log client activity to stderr")
 
 	cmd.AddCommand(
 		newConsumeCmd(),

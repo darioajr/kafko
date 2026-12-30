@@ -33,7 +33,7 @@ func newTopicsListCmd() *cobra.Command {
 			ctx, cancel := adminContext()
 			defer cancel()
 
-			adm, closeFn, err := newAdminClient()
+			adm, closeFn, err := newAdminClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -74,7 +74,7 @@ func newTopicsDescribeCmd() *cobra.Command {
 			ctx, cancel := adminContext()
 			defer cancel()
 
-			adm, closeFn, err := newAdminClient()
+			adm, closeFn, err := newAdminClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -121,7 +121,7 @@ func newTopicsCreateCmd() *cobra.Command {
 			ctx, cancel := adminContext()
 			defer cancel()
 
-			adm, closeFn, err := newAdminClient()
+			adm, closeFn, err := newAdminClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -155,7 +155,7 @@ func newTopicsDeleteCmd() *cobra.Command {
 			ctx, cancel := adminContext()
 			defer cancel()
 
-			adm, closeFn, err := newAdminClient()
+			adm, closeFn, err := newAdminClient(cmd)
 			if err != nil {
 				return err
 			}

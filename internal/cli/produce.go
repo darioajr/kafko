@@ -29,6 +29,8 @@ type produceFlags struct {
 	batchSize   int32
 	timestamp   time.Time
 
+	stats         *runStats
+	statsFormat   string
 	format        string
 	registry      registryFlags
 	schemaSubject string
@@ -79,13 +81,18 @@ func newProduceCmd() *cobra.Command {
 				return fmt.Errorf("--schema-id must be positive")
 			}
 
+			var err error
+			if f.stats, err = newRunStats("produce", f.statsFormat); err != nil {
+				return err
+			}
 			ctx, cancel := signalContext()
 			defer cancel()
 
-			clientOpts, err := resolveClientOptions()
+			clientOpts, err := clientOptions(cmd)
 			if err != nil {
 				return err
 			}
+			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts, f.stats.options()...)
 			c, err := kafka.NewProducer(clientOpts, kafka.ProducerOptions{
 				RequiredAcks:    f.acks,
 				Compression:     f.compression,
@@ -96,7 +103,9 @@ func newProduceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { f.stats.print(cmd.ErrOrStderr()) }()
 			defer c.Close()
+			defer f.stats.finish()
 
 			hdrs, err := parseHeaders(f.headers)
 			if err != nil {
@@ -105,7 +114,7 @@ func newProduceCmd() *cobra.Command {
 
 			// Resolve the schema first so a registry failure consumes no input.
 			if f.format == "avro" {
-				if f.encode, err = avroEncoder(ctx, f); err != nil {
+				if f.encode, err = avroEncoder(ctx, cmd, f); err != nil {
 					return err
 				}
 			}
@@ -136,14 +145,15 @@ func newProduceCmd() *cobra.Command {
 	pf.IntVar(&f.schemaID, "schema-id", 0, "exact registry schema ID")
 	cmd.MarkFlagsMutuallyExclusive("schema-subject", "schema-id")
 	f.registry.register(cmd)
+	addStatsFlag(cmd, &f.statsFormat)
 
 	return cmd
 }
 
 // avroEncoder returns a function that turns a JSON value into Avro with the
 // Confluent header.
-func avroEncoder(ctx context.Context, f *produceFlags) (func([]byte) ([]byte, error), error) {
-	registry, err := f.registry.open()
+func avroEncoder(ctx context.Context, cmd *cobra.Command, f *produceFlags) (func([]byte) ([]byte, error), error) {
+	registry, err := f.registry.open(cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -224,12 +234,16 @@ func produceInput(ctx context.Context, c *kgo.Client, in io.Reader, f *produceFl
 	var deliveryErr error
 	// franz-go serializes callbacks, including errors before buffering
 	// (which Flush alone does not wait for).
-	onDelivery := func(_ *kgo.Record, err error) {
+	onDelivery := func(r *kgo.Record, err error) {
 		if err == nil {
 			delivered++
-		} else if deliveryErr == nil {
-			deliveryErr = err
-			stop()
+			f.stats.addRecord(r)
+		} else {
+			f.stats.addError()
+			if deliveryErr == nil {
+				deliveryErr = err
+				stop()
+			}
 		}
 		pending.Done()
 	}
