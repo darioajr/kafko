@@ -2,6 +2,39 @@
 
 All notable changes to kafko will be documented in this file.
 
+## [0.6.1] - 2026-12-30
+
+### 🐛 Bug Fixes
+
+- **consume:** Reject a partition that does not exist
+Check the topic metadata before reading with --partition. The client would
+    otherwise wait for a missing partition or topic without a message.
+([7570f74](https://github.com/darioajr/kafko/commit/7570f7461fa3796ec421dcda3688fe0c618f27f3))
+
+### 📚 Documentation
+
+- Update CHANGELOG.md for v0.6.0
+([bfc703c](https://github.com/darioajr/kafko/commit/bfc703c58663baa1a8cdfb4c100137e145c6b235))
+
+### 📝 Other
+
+- Merge pull request #31 from darioajr/test/slow-wasm-compile
+
+test: allow more time to compile WebAssembly modules
+([b66d927](https://github.com/darioajr/kafko/commit/b66d927ec49997a50620226c7459c1085bbb6e4b))
+- Merge pull request #33 from darioajr/fix/missing-partition
+
+fix(consume): reject a partition that does not exist
+([2905825](https://github.com/darioajr/kafko/commit/290582569b9b677f54367e64c8b1b3dbc85f3c02))
+
+### 🧪 Tests
+
+- Allow more time to compile WebAssembly modules
+Compiling a module under the race detector took longer than the 20 seconds
+    that TestTap_Transform waited on a slow macOS runner. Also give the module
+    failure tests more time to start.
+([16b5bf0](https://github.com/darioajr/kafko/commit/16b5bf0e57af4c914b14ebd8647637af9bf27a4c))
+
 ## [0.6.0] - 2026-12-30
 
 ### 🏗️ Build
