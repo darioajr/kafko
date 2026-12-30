@@ -9,7 +9,8 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-// avroFormatter decodes records written with a Confluent-compatible registry.
+// avroFormatter decodes records written with a Confluent-compatible registry
+// or Apicurio Registry.
 type avroFormatter struct{ opts Options }
 
 func newAvroFormatter(opts Options) (Formatter, error) {
@@ -49,7 +50,7 @@ func (f *avroFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 }
 
 func (f *avroFormatter) decode(r *kgo.Record, key bool) (json.RawMessage, error) {
-	framed, err := parseFraming(r, key, false)
+	framed, err := parseFraming(r, key, false, f.opts.SchemaIDType)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +59,12 @@ func (f *avroFormatter) decode(r *kgo.Record, key bool) (json.RawMessage, error)
 		return nil, err
 	}
 	var native any
+	if framed.json {
+		if err := schema.DecodeJSON(framed.payload, &native); err != nil {
+			return nil, fmt.Errorf("%s: %w", framed.schema, err)
+		}
+		return schema.EncodeJSON(native)
+	}
 	rest, err := schema.Decode(framed.payload, &native)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", framed.schema, err)

@@ -47,15 +47,17 @@ func (f *jsonFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 	return writeJSON(w, rec, f.opts.Pretty)
 }
 
-// jsonSchemaPayload removes the 5-byte registry header from a JSON Schema
-// value. The header starts with a zero byte, which never starts valid JSON, so
+// jsonSchemaPayload removes the registry header from a JSON Schema value. It
+// has 5 bytes, or 9 with an 8-byte Apicurio ID. The header starts with a zero byte, which never starts valid JSON, so
 // no registry lookup is needed. Bare numbers are left alone, because a short
 // Avro or Protobuf payload can look like one.
 func jsonSchemaPayload(b []byte) ([]byte, bool) {
-	if len(b) < 6 || b[0] != 0 || !strings.ContainsRune(`{["tfn`, rune(b[5])) || !json.Valid(b[5:]) {
-		return nil, false
+	for _, size := range []int{5, 9} {
+		if len(b) > size && b[0] == 0 && strings.ContainsRune(`{["tfn`, rune(b[size])) && json.Valid(b[size:]) {
+			return b[size:], true
+		}
 	}
-	return b[5:], true
+	return nil, false
 }
 
 // keyAsJSON returns nil for an empty key so that omitempty drops it.

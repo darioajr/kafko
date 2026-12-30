@@ -37,7 +37,7 @@ func (f *registryProtoFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 }
 
 func (f *registryProtoFormatter) decode(r *kgo.Record) (json.RawMessage, error) {
-	framed, err := parseFraming(r, false, true)
+	framed, err := parseFraming(r, false, true, f.opts.SchemaIDType)
 	if err != nil {
 		return nil, err
 	}

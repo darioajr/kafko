@@ -27,6 +27,10 @@ type Options struct {
 	// ProtoSchema resolves a registry schema. It is used without ProtoFile.
 	ProtoSchema func(kafka.SchemaRef) (protoreflect.FileDescriptor, error)
 
+	// SchemaIDType is content or global when set. It applies to IDs in the key
+	// or value, which do not say what they number.
+	SchemaIDType string
+
 	// Avro-specific options.
 	AvroSchema func(kafka.SchemaRef) (*avro.Schema, error) // resolves a registry schema
 	AvroKey    bool                                        // also decode the key

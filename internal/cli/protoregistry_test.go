@@ -162,7 +162,7 @@ func TestCLI_JSONSchemaHeader(t *testing.T) {
 	const h = "\x00\x00\x00\x00\x01"
 	records := []*kgo.Record{
 		{Key: []byte(h + `{"k":1}`), Value: []byte(h + `{"id":9007199254740993}`)},
-		{Value: []byte(h + `"text"`)},
+		{Value: []byte("\x00\x00\x00\x00" + h + `"text"`)}, // 8-byte Apicurio ID
 		{Value: []byte(`{"id":2}`)},
 		{Value: []byte(h + `{broken`)},
 		{Value: []byte(h + `12`)}, // could be Avro

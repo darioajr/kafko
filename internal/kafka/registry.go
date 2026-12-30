@@ -16,7 +16,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// RegistryOptions configures access to a Confluent-compatible Schema Registry.
+// RegistryOptions configures access to a Schema Registry. The URL selects the
+// API: Apicurio's own when the path ends in /apis/registry/v2 or v3, and the
+// Confluent API otherwise.
 // Secrets come from KAFKO_SCHEMA_REGISTRY_PASSWORD or
 // KAFKO_SCHEMA_REGISTRY_TOKEN.
 type RegistryOptions struct {
@@ -24,26 +26,34 @@ type RegistryOptions struct {
 	Username string
 	CAFile   string
 	TLSFIPS  bool
+	Global   bool       // record IDs are Apicurio global IDs
 	Logger   kgo.Logger // nil disables request logs
 }
 
 // Registry resolves Avro and Protobuf schemas and caches them. It is not safe
 // for concurrent use.
 type Registry struct {
-	client *sr.Client
-	avro   map[SchemaRef]*avro.Schema
-	proto  map[SchemaRef]protoreflect.FileDescriptor
+	client   *sr.Client
+	apicurio string // "v2" or "v3" when the URL is Apicurio's own API
+	avro     map[SchemaRef]*avro.Schema
+	proto    map[SchemaRef]protoreflect.FileDescriptor
 }
 
 // SchemaRef identifies a registered schema by GUID, or by ID when GUID is empty.
+// Apicurio numbers content and artifact versions separately, so the same number
+// can be two different schemas.
 type SchemaRef struct {
-	ID   int
-	GUID string
+	ID     int
+	Global bool // ID is an Apicurio global ID
+	GUID   string
 }
 
 func (r SchemaRef) String() string {
 	if r.GUID != "" {
 		return "schema GUID " + r.GUID
+	}
+	if r.Global {
+		return fmt.Sprintf("schema global ID %d", r.ID)
 	}
 	return fmt.Sprintf("schema ID %d", r.ID)
 }
@@ -57,6 +67,10 @@ func NewRegistry(opts RegistryOptions) (*Registry, error) {
 	// Do not echo the URL: it may contain a password.
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("invalid schema registry URL: require http or https without userinfo, query or fragment")
+	}
+	apicurio := apicurioVersion(u.Path)
+	if opts.Global && apicurio == "" {
+		return nil, errGlobalID
 	}
 	password := os.Getenv("KAFKO_SCHEMA_REGISTRY_PASSWORD")
 	token := os.Getenv("KAFKO_SCHEMA_REGISTRY_TOKEN")
@@ -92,6 +106,13 @@ func NewRegistry(opts RegistryOptions) (*Registry, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}),
 	}
+	if apicurio != "" {
+		// Apicurio's API refuses the Confluent media type.
+		ropts = append(ropts, sr.PreReq(func(req *http.Request) error {
+			req.Header.Set("Accept", "application/json, */*;q=0.1")
+			return nil
+		}))
+	}
 	if opts.Username != "" {
 		ropts = append(ropts, sr.BasicAuth(opts.Username, password))
 	} else if token != "" {
@@ -107,9 +128,10 @@ func NewRegistry(opts RegistryOptions) (*Registry, error) {
 		return nil, fmt.Errorf("schema registry: %w", err)
 	}
 	return &Registry{
-		client: client,
-		avro:   make(map[SchemaRef]*avro.Schema),
-		proto:  make(map[SchemaRef]protoreflect.FileDescriptor),
+		client:   client,
+		apicurio: apicurio,
+		avro:     make(map[SchemaRef]*avro.Schema),
+		proto:    make(map[SchemaRef]protoreflect.FileDescriptor),
 	}, nil
 }
 
@@ -119,6 +141,9 @@ func isLoopback(host string) bool {
 }
 
 func (r *Registry) fetch(ctx context.Context, ref SchemaRef) (sr.Schema, error) {
+	if ref.Global {
+		return sr.Schema{}, errGlobalID
+	}
 	var s sr.Schema
 	var err error
 	if ref.GUID != "" {
@@ -139,6 +164,9 @@ func (r *Registry) Avro(ctx context.Context, ref SchemaRef) (*avro.Schema, error
 	if s, ok := r.avro[ref]; ok {
 		return s, nil
 	}
+	if r.apicurio != "" {
+		return r.apicurioAvro(ctx, ref)
+	}
 	registered, err := r.fetch(ctx, ref)
 	if err != nil {
 		return nil, err
@@ -148,6 +176,9 @@ func (r *Registry) Avro(ctx context.Context, ref SchemaRef) (*avro.Schema, error
 
 // LatestAvro returns the ID and schema of the newest version of subject.
 func (r *Registry) LatestAvro(ctx context.Context, subject string) (int, *avro.Schema, error) {
+	if r.apicurio != "" {
+		return 0, nil, errConfluentOnly
+	}
 	latest, err := r.client.SchemaByVersion(ctx, subject, -1)
 	if err != nil {
 		return 0, nil, registryError(fmt.Sprintf("subject %q", subject), err)
