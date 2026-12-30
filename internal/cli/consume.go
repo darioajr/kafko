@@ -47,6 +47,7 @@ func newConsumeCmd() *cobra.Command {
 		Example: `  kafko consume -t orders --from-beginning
   kafko consume -t orders -t payments -G my-app --auto-commit
   kafko consume -t orders -G checkpoint --from-beginning -n 1 --commit
+  kafko consume -t orders -p 0 --from-beginning
   kafko consume -t orders -p 0 -o 1234 -n 10
   kafko consume -t orders -f json --pretty
   kafko consume -t binary -f hex
@@ -62,6 +63,15 @@ func newConsumeCmd() *cobra.Command {
 
 			if (f.commit || f.autoCommit) && (f.group == "" || f.partition >= 0) {
 				return fmt.Errorf("offset commits require --group without --partition")
+			}
+			if f.partition < -1 || f.offset < -1 {
+				return fmt.Errorf("--partition and --offset cannot be negative")
+			}
+			if f.offset >= 0 && f.partition < 0 {
+				return fmt.Errorf("--offset requires --partition")
+			}
+			if f.group != "" && f.partition >= 0 {
+				return fmt.Errorf("--partition cannot be combined with --group, which assigns the partitions")
 			}
 			if f.avroKey && f.format != "avro" {
 				return fmt.Errorf("--avro-key requires --format avro")
@@ -160,8 +170,8 @@ func newConsumeCmd() *cobra.Command {
 	pf.BoolVar(&f.autoCommit, "auto-commit", false, "commit after each successfully flushed fetch (requires -G)")
 	cmd.MarkFlagsMutuallyExclusive("commit", "auto-commit")
 	pf.BoolVar(&f.fromBeginning, "from-beginning", false, "start at the earliest offset")
-	pf.Int32VarP(&f.partition, "partition", "p", -1, "partition (use with --offset)")
-	pf.Int64VarP(&f.offset, "offset", "o", -1, "explicit starting offset (use with --partition)")
+	pf.Int32VarP(&f.partition, "partition", "p", -1, "read only this partition of each topic (default: all)")
+	pf.Int64VarP(&f.offset, "offset", "o", -1, "starting offset, requires --partition (default: the end, or the start with --from-beginning)")
 	pf.StringVarP(&f.format, "format", "f", "raw", "output format: raw|json|hex|base64|msgpack|proto|avro")
 	pf.BoolVar(&f.pretty, "pretty", false, "pretty-print + colorize JSON output (json/msgpack/proto/avro)")
 	pf.BoolVarP(&f.includeKey, "key", "K", false, "include record key in output")

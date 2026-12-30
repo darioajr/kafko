@@ -7,10 +7,10 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-// ConsumeOptions configures NewConsumer. When Partition and Offset are both
-// set (>= 0), the consumer pins to that partition+offset and the Group field
-// is ignored. Otherwise topics are subscribed via ConsumeTopics, with the
-// reset position determined by FromBeginning.
+// ConsumeOptions configures NewConsumer. When Partition is set (>= 0), the
+// consumer reads only that partition of every topic and cannot join a group.
+// It starts at Offset if that is set (>= 0). In all other cases FromBeginning
+// decides between the start and the end.
 type ConsumeOptions struct {
 	Topics        []string
 	Group         string
@@ -27,20 +27,24 @@ func NewConsumer(client ClientOptions, c ConsumeOptions) (*kgo.Client, error) {
 
 	var extra []kgo.Opt
 
-	switch {
-	case c.Partition >= 0 && c.Offset >= 0:
-		// Pin to a single partition + offset.
-		partOff := map[string]map[int32]kgo.Offset{
-			c.Topics[0]: {c.Partition: kgo.NewOffset().At(c.Offset)},
+	start := kgo.NewOffset().AtEnd()
+	if c.FromBeginning {
+		start = kgo.NewOffset().AtStart()
+	}
+	if c.Partition >= 0 {
+		if c.Offset >= 0 {
+			start = kgo.NewOffset().At(c.Offset)
 		}
-		extra = append(extra, kgo.ConsumePartitions(partOff))
-	default:
-		extra = append(extra, kgo.ConsumeTopics(c.Topics...))
-		if c.FromBeginning {
-			extra = append(extra, kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
-		} else {
-			extra = append(extra, kgo.ConsumeResetOffset(kgo.NewOffset().AtEnd()))
+		pinned := make(map[string]map[int32]kgo.Offset, len(c.Topics))
+		for _, t := range c.Topics {
+			pinned[t] = map[int32]kgo.Offset{c.Partition: start}
 		}
+		extra = append(extra, kgo.ConsumePartitions(pinned))
+	} else {
+		if c.Offset >= 0 {
+			return nil, errors.New("an offset requires a partition")
+		}
+		extra = append(extra, kgo.ConsumeTopics(c.Topics...), kgo.ConsumeResetOffset(start))
 	}
 
 	if c.Group != "" {
