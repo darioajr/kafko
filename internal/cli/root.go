@@ -82,6 +82,7 @@ No JVM, no librdkafka — just a single static binary.`,
 	cmd.AddCommand(
 		newConsumeCmd(),
 		newProduceCmd(),
+		newTapCmd(),
 		newTopicsCmd(),
 		newGroupsCmd(),
 		newMetadataCmd(),

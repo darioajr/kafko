@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -123,5 +124,15 @@ func TestConnWatch(t *testing.T) {
 	report(kerr.SaslAuthenticationFailed)
 	if authRejection(ctx) == nil {
 		t.Error("rejection did not cancel the context")
+	}
+}
+
+func TestConnWatch_SilentAfterCommandEnds(t *testing.T) {
+	var stderr bytes.Buffer
+	_, w, unwatch := watchConnections(context.Background(), &stderr)
+	unwatch()
+	w.OnBrokerConnect(kgo.BrokerMetadata{}, 0, nil, errors.New("connection refused"))
+	if stderr.Len() > 0 {
+		t.Errorf("wrote %q after the command ended", stderr.String())
 	}
 }
