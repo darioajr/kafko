@@ -16,6 +16,7 @@ CONSUME_N=${CONSUME_N:-1000000}   # records read per consume run
 PRODUCE_N=${PRODUCE_N:-200000}    # records written per produce run
 VALUE_SIZE=${VALUE_SIZE:-100}    # bytes per record value
 PARTITIONS=${PARTITIONS:-3}
+REPLICATION=${REPLICATION:-1}
 RUNS=${RUNS:-5}
 EXTENDED=${EXTENDED:-0}
 OUT=${OUT:-bench/results}
@@ -30,7 +31,7 @@ die() { echo "bench: $*" >&2; exit 1; }
 [ -x /usr/bin/time ] || die "/usr/bin/time is required for RSS measurements"
 command -v hyperfine >/dev/null || die "hyperfine not found (brew install hyperfine / apt install hyperfine)"
 
-for n in "$CONSUME_N" "$PRODUCE_N" "$VALUE_SIZE" "$PARTITIONS" "$RUNS"; do
+for n in "$CONSUME_N" "$PRODUCE_N" "$VALUE_SIZE" "$PARTITIONS" "$REPLICATION" "$RUNS"; do
   [[ $n =~ ^[1-9][0-9]*$ ]] || die "counts, sizes and runs must be positive integers"
 done
 
@@ -66,13 +67,13 @@ run_id="$(date +%s)-$$-$RANDOM"
 consume_topic="bench-consume-$run_id"
 produce_topic="bench-produce-$run_id"
 
-./bin/kafko -b "$BROKERS" topics create "$consume_topic" -p "$PARTITIONS" >/dev/null
+./bin/kafko -b "$BROKERS" topics create "$consume_topic" -p "$PARTITIONS" -r "$REPLICATION" >/dev/null
 topics=("$consume_topic")
 cleanup_topics() {
   ./bin/kafko -b "$BROKERS" topics delete "${topics[@]}" >/dev/null || echo "bench: cleanup failed for ${topics[*]}" >&2
 }
 trap 'cleanup_topics; rm -rf "$work"' EXIT
-./bin/kafko -b "$BROKERS" topics create "$produce_topic" -p "$PARTITIONS" >/dev/null
+./bin/kafko -b "$BROKERS" topics create "$produce_topic" -p "$PARTITIONS" -r "$REPLICATION" >/dev/null
 topics+=("$produce_topic")
 
 echo "bench: preloading $CONSUME_N records into $consume_topic"
@@ -182,7 +183,7 @@ bench produce
 bench produce produce-lz4 lz4
 if [ "$EXTENDED" = 1 ]; then
   header_topic="bench-headers-$run_id"
-  ./bin/kafko -b "$BROKERS" topics create "$header_topic" -p "$PARTITIONS" >/dev/null
+  ./bin/kafko -b "$BROKERS" topics create "$header_topic" -p "$PARTITIONS" -r "$REPLICATION" >/dev/null
   topics+=("$header_topic")
   ./bin/kafko -b "$BROKERS" produce -t "$header_topic" -H a=1 -H b=x -H a=2 < "$work/consume.txt"
   awk '{print "a:1,b:x,a:2\t" $0}' "$work/produce.txt" > "$work/headers.txt"
@@ -276,7 +277,7 @@ cat "$OUT/resources.md"
   echo "# Benchmark run $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   echo "- Host: $(uname -sm), broker $BROKERS"
-  echo "- Records: consume $CONSUME_N, produce $PRODUCE_N, value $VALUE_SIZE B, $PARTITIONS partitions"
+  echo "- Records: consume $CONSUME_N, produce $PRODUCE_N, value $VALUE_SIZE B, $PARTITIONS partitions, replication $REPLICATION"
   echo "- Tools: ${labels[*]}"
   echo "- Timer: $(hyperfine --version)"
   echo "- Runs: $RUNS (+1 warm-up)"

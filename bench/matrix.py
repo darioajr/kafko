@@ -27,6 +27,7 @@ SIZES = [int(s) for s in os.getenv("SIZES", "100 1024 10240 102400").split()]
 CODECS = os.getenv("CODECS", "none gzip snappy lz4 zstd").split()
 INPUT_BYTES = int(os.getenv("INPUT_BYTES", "65536000"))
 PARTITIONS = os.getenv("PARTITIONS", "3")
+REPLICATION = os.getenv("REPLICATION", "1")
 RUNS = int(os.getenv("RUNS", "3"))
 OUT = os.getenv("OUT", "bench/results/matrix")
 KAFKO = "./bin/kafko"
@@ -122,7 +123,7 @@ def measure(stat, path, want, count, codec, turn):
     created = []
     try:
         for topic in topics.values():
-            run([KAFKO, "-b", BROKERS, "topics", "create", topic, "-p", PARTITIONS])
+            run([KAFKO, "-b", BROKERS, "topics", "create", topic, "-p", PARTITIONS, "-r", REPLICATION])
             created.append(topic)
         for r in range(RUNS + 1):
             shift = (turn + r) % len(TOOLS)
@@ -222,7 +223,7 @@ def main():
     with open(os.path.join(OUT, "matrix.md"), "w") as f:
         f.write("\n".join([
             f"# Payload and compression run {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))}", "",
-            f"- Host: {platform.system()} {platform.machine()}, broker {BROKERS}, {PARTITIONS} partitions, acks=all",
+            f"- Host: {platform.system()} {platform.machine()}, broker {BROKERS}, {PARTITIONS} partitions, replication {REPLICATION}, acks=all",
             f"- Input: {INPUT_BYTES} value bytes per run", f"- Runs: {RUNS} (+1 warm-up), {time.time() - started:.0f} s in total", "",
             "## MB/s", "", table(rows, lambda r: str(r["mb_per_s"])), "",
             "## Wall time in ms", "", table(rows, lambda r: f"{r['mean_s'] * 1000:.0f}" + spread(r)), "",

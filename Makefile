@@ -128,6 +128,25 @@ bench: build ## Compare the local build with kcat and kafko-rs (see bench/README
 bench-matrix: build ## Benchmark value sizes, codecs and kinds of data (takes several minutes)
 	BROKERS="$(BROKERS)" bench/matrix.py
 
+CLUSTER_PORT    ?= 19092
+CLUSTER_BROKERS := 127.0.0.1:$(CLUSTER_PORT),127.0.0.1:$(shell expr $(CLUSTER_PORT) + 1),127.0.0.1:$(shell expr $(CLUSTER_PORT) + 2)
+
+.PHONY: cluster-up
+cluster-up: build engine ## Start three local brokers with min.insync.replicas=2
+	ENGINE="$(CONTAINER_ENGINE)" KAFKA_IMAGE="$(KAFKA_IMAGE)" CLUSTER_PORT="$(CLUSTER_PORT)" bench/cluster.sh up
+
+.PHONY: cluster-down
+cluster-down: engine ## Remove the three local brokers and their data
+	ENGINE="$(CONTAINER_ENGINE)" bench/cluster.sh down
+
+.PHONY: bench-cluster
+bench-cluster: build ## Run the client comparison on the three brokers with replication 3
+	BROKERS="$(CLUSTER_BROKERS)" REPLICATION=3 OUT="$${OUT:-bench/results/cluster}" bench/bench.sh
+
+.PHONY: bench-load
+bench-load: build engine ## Sustained load on the three brokers while one restarts (takes about 15 minutes)
+	ENGINE="$(CONTAINER_ENGINE)" BROKERS="$(CLUSTER_BROKERS)" bench/load.py
+
 .PHONY: kafka-up
 kafka-up: build engine ## Start a single-node KRaft broker on 127.0.0.1:$(KAFKA_PORT)
 	$(CONTAINER_ENGINE) run -d --rm --name kafko-go-dev-kafka -p 127.0.0.1:$(KAFKA_PORT):$(KAFKA_PORT) \

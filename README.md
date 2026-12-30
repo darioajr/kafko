@@ -532,13 +532,18 @@ The table compares three clients on one Kafka 4.3.1 broker in Podman on macOS ar
 | Produce 200k with headers | 199.0 ms | 211.9 ms | 217.5 ms |
 | Peak RSS during consume | 30.3 MiB | 25.5 MiB | 14.9 MiB |
 
-Mean of three timed runs after a warm-up with three partitions, 100-byte values and `acks=all`. RSS comes from a separate run. See the [benchmark guide](bench/README.md#extended-comparison-with-kafko-rs-v030) for variability, v0.5.0 and Java comparisons, startup, JSON and commits. It also covers [payload sizes and compression](bench/README.md#payload-sizes-and-compression).
+Mean of three timed runs after a warm-up with three partitions, 100-byte values and `acks=all`. RSS comes from a separate run. See the [benchmark guide](bench/README.md#extended-comparison-with-kafko-rs-v030) for variability, v0.5.0 and Java comparisons, startup, JSON and commits. It also covers [payload sizes and compression](bench/README.md#payload-sizes-and-compression) and [three brokers](bench/README.md#three-brokers), including sustained load while one broker restarts.
 
 ```sh
 make kafka-up
 EXTENDED=1 make bench  # writes bench/results/summary.md and per-scenario JSON
 make bench-matrix      # value sizes from 100 B to 100 KiB, five codecs, three kinds of data
 make kafka-down
+
+make cluster-up
+make bench-cluster     # the same suite with three brokers and replication factor three
+make bench-load        # sustained load while one broker restarts
+make cluster-down
 ```
 
 ---
