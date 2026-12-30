@@ -16,11 +16,13 @@ func newGroupsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "groups",
 		Aliases: []string{"group"},
-		Short:   "List and describe consumer groups",
+		Short:   "Inspect, reset and delete consumer groups",
 	}
 	cmd.AddCommand(
 		newGroupsListCmd(),
 		newGroupsDescribeCmd(),
+		newGroupsResetOffsetsCmd(),
+		newGroupsDeleteCmd(),
 	)
 	return cmd
 }
