@@ -21,7 +21,7 @@ func (f *msgpackFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 		Partition: r.Partition,
 		Offset:    r.Offset,
 		Timestamp: r.Timestamp.UnixMilli(),
-		Key:       string(r.Key),
+		Key:       keyAsJSON(r.Key),
 	}
 	rec.Value = decoded
 	if f.opts.Headers {

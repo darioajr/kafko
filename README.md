@@ -42,7 +42,7 @@ A modern, container-friendly Kafka CLI written in Go. Produce, consume, and insp
 | Docker image | ~80 MB | `FROM scratch` |
 | Cross-compile | painful | `GOOS=linux GOARCH=arm64 go build` |
 | Config profiles | `-F` file | TOML profiles (`~/.config/kafko/config.toml`) |
-| Output formats | raw, JSON | raw, JSON (pretty + colored), hex, base64, **MessagePack**, **Protobuf** |
+| Output formats | raw, JSON | raw, JSON (pretty + colored), hex, base64, **MessagePack**, **Protobuf**, **Avro** |
 | Interactive mode | — | **TUI** (bubbletea) |
 | Auth | SASL, TLS | TLS, mTLS, PLAIN, SCRAM, OAUTHBEARER, enterprise OIDC and GSSAPI |
 
@@ -237,6 +237,7 @@ Run `kafko <cmd> --help` for the full flag set.
 | `base64` | Base64-encoded value (and key with `-K`) |
 | `msgpack` | Decode MessagePack and render as JSON |
 | `proto` | Decode Protobuf via descriptor file (`--proto-file`, `--proto-message`) |
+| `avro` | Decode Avro with schemas from a Confluent-compatible Schema Registry (`--schema-registry`) |
 
 ### Repeated headers
 
@@ -245,7 +246,7 @@ echo hello | kafko produce -t orders -H a=1 -H b=x -H a=2
 kafko consume -t orders --from-beginning -H -f json
 ```
 
-Raw output preserves wire order. JSON, MessagePack and Protobuf render `"headers":{"a":["1","2"],"b":"x"}`. Repetition or invalid UTF-8 also adds ordered `header_entries` with base64 bytes. [See null, empty and binary examples](docs/tutorial.md#follow-a-record-through-a-local-broker).
+Raw output preserves wire order. JSON, MessagePack, Protobuf and Avro render `"headers":{"a":["1","2"],"b":"x"}`. Repetition or invalid UTF-8 also adds ordered `header_entries` with base64 bytes. [See null, empty and binary examples](docs/tutorial.md#follow-a-record-through-a-local-broker).
 
 ### Protobuf example
 
@@ -261,6 +262,24 @@ Then:
 kafko consume -t orders -f proto \
   --proto-file=order.desc --proto-message=com.example.Order --pretty
 ```
+
+### Avro with a Schema Registry
+
+```sh
+# Read records in the Confluent wire format
+kafko consume -t orders -f avro --schema-registry http://localhost:8081
+
+# Write one JSON value per line using the latest version of orders-value
+echo '{"id":1}' | kafko produce -t orders -f avro --schema-registry http://localhost:8081
+```
+
+`consume` fetches each schema once per run, including its references. Add `--avro-key` when keys are Avro too. A record that cannot be decoded stops the command.
+
+Values follow the Avro JSON encoding with unions written without a type wrapper. Bytes and decimals appear as escaped strings, and timestamps as numbers. `produce` accepts the same form, and also plain numbers for decimals.
+
+`produce` never registers schemas. Choose another subject with `--schema-subject` or an exact schema with `--schema-id`. Keys are sent as plain bytes and empty values as tombstones. An invalid line stops the command after earlier lines are delivered.
+
+Set `schema_registry_url`, `schema_registry_username` and `schema_registry_ca_file` in a profile to avoid repeating the flags. Provide the secret in `KAFKO_SCHEMA_REGISTRY_PASSWORD`, or use `KAFKO_SCHEMA_REGISTRY_TOKEN` for bearer authentication. Credentials require HTTPS unless the registry runs on the local machine. Broker certificates are never sent to the registry.
 
 ---
 
@@ -377,12 +396,12 @@ Requires Go 1.26.12+.
 
 ## Roadmap
 
-- [ ] Avro decoder via Confluent Schema Registry
-- [ ] Avro decoder via Apicurio Schema Registry
+- [x] Avro via Confluent Schema Registry
+- [ ] Avro via Apicurio Registry ([#4](https://github.com/darioajr/kafko/issues/4))
 - [x] OAUTHBEARER with token rotation and enterprise OIDC
-- [ ] AWS MSK IAM
-- [ ] Plugin pipeline (WASM transforms on records)
-- [x] `kafko tap` — durable replicator between clusters
+- [ ] AWS MSK IAM ([#9](https://github.com/darioajr/kafko/issues/9))
+- [ ] Plugin pipeline (WASM transforms on records) ([#7](https://github.com/darioajr/kafko/issues/7))
+- [ ] `kafko tap` — durable replicator between clusters ([#6](https://github.com/darioajr/kafko/issues/6))
 - [ ] Web UI (`kafko serve`) sharing the same engine
 
 ---

@@ -90,7 +90,7 @@ func (f *protoFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 		Partition: r.Partition,
 		Offset:    r.Offset,
 		Timestamp: r.Timestamp.UnixMilli(),
-		Key:       string(r.Key),
+		Key:       keyAsJSON(r.Key),
 		Value:     json.RawMessage(value),
 	}
 	if f.opts.Headers {
