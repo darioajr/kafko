@@ -22,8 +22,10 @@ func buildMSKIAM(a AuthOptions) (sasl.Mechanism, error) {
 	if !a.tlsEnabled() || a.TLSInsecure {
 		return nil, errors.New(mskIAM + " requires verified TLS")
 	}
-	if a.SASLUsername != "" || a.SASLPassword != "" {
-		return nil, errors.New(mskIAM + " uses AWS credentials, remove the SASL username and password")
+	// A password can come from KAFKO_SASL_PASSWORD, meant for the other
+	// cluster of a tap, so it is ignored.
+	if a.SASLUsername != "" {
+		return nil, errors.New(mskIAM + " uses AWS credentials, remove the SASL username")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

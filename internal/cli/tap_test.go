@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/darioajr/kafko/internal/kafka"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kfake"
@@ -372,5 +373,34 @@ func TestTapClientOptions_SeparatePasswords(t *testing.T) {
 	b, err := tapClientOptions(newTapCmd(), "b", "KAFKO_TO_SASL_PASSWORD")
 	if err != nil || b.Auth.SASLPassword != "file" {
 		t.Errorf("%v %q", err, b.Auth.SASLPassword)
+	}
+}
+
+func TestTapClientOptions_MSKIAMBesidePassword(t *testing.T) {
+	dir := t.TempDir()
+	config := "[profiles.scram]\nbrokers=[\"a:1\"]\nsasl_mechanism=\"SCRAM-SHA-512\"\nsasl_username=\"app\"\n" +
+		"[profiles.iam]\nbrokers=[\"b:1\"]\ntls=true\nsasl_mechanism=\"AWS_MSK_IAM\"\naws_profile=\"dest\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aws := filepath.Join(dir, "aws")
+	if err := os.WriteFile(aws, []byte("[profile dest]\naws_access_key_id=AKIDTEST\naws_secret_access_key=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", aws)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "none"))
+	t.Setenv("KAFKO_SASL_PASSWORD", "for-scram")
+	t.Cleanup(func() { *globalOpts = globalOptions{} })
+	*globalOpts = globalOptions{ConfigDir: dir}
+	for _, profile := range []string{"scram", "iam"} {
+		opts, err := tapClientOptions(newTapCmd(), profile, "KAFKO_UNSET")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl, err := kafka.NewClient(opts)
+		if err != nil {
+			t.Fatalf("%s: %v", profile, err)
+		}
+		cl.Close()
 	}
 }
