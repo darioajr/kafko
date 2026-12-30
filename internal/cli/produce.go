@@ -29,13 +29,14 @@ type produceFlags struct {
 	batchSize   int32
 	timestamp   time.Time
 
-	stats         *runStats
-	statsFormat   string
-	format        string
-	registry      registryFlags
-	schemaSubject string
-	schemaID      int
-	encode        func([]byte) ([]byte, error) // nil sends values unchanged
+	deliveryTimeout time.Duration
+	stats           *runStats
+	statsFormat     string
+	format          string
+	registry        registryFlags
+	schemaSubject   string
+	schemaID        int
+	encode          func([]byte) ([]byte, error) // nil sends values unchanged
 }
 
 func newProduceCmd() *cobra.Command {
@@ -65,6 +66,9 @@ func newProduceCmd() *cobra.Command {
 			if f.batchSize < 512 {
 				return fmt.Errorf("--batch-size must be at least 512 bytes")
 			}
+			if f.deliveryTimeout < 0 || (f.deliveryTimeout > 0 && f.deliveryTimeout < time.Second) {
+				return fmt.Errorf("--delivery-timeout must be 0 or at least 1s")
+			}
 			if f.lingerMS < 0 || f.lingerMS > 60_000 {
 				return fmt.Errorf("--linger-ms must be between 0 and 60000")
 			}
@@ -87,18 +91,22 @@ func newProduceCmd() *cobra.Command {
 			}
 			ctx, cancel := signalContext()
 			defer cancel()
+			ctx, watch, unwatch := watchConnections(ctx, cmd.ErrOrStderr())
+			defer unwatch()
 
 			clientOpts, err := clientOptions(cmd)
 			if err != nil {
 				return err
 			}
 			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts, f.stats.options()...)
+			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts, kgo.WithHooks(watch))
 			c, err := kafka.NewProducer(clientOpts, kafka.ProducerOptions{
 				RequiredAcks:    f.acks,
 				Compression:     f.compression,
 				Linger:          time.Duration(f.lingerMS) * time.Millisecond,
 				BatchBytes:      f.batchSize,
 				ManualPartition: f.partition >= 0,
+				DeliveryTimeout: f.deliveryTimeout,
 			})
 			if err != nil {
 				return err
@@ -139,6 +147,7 @@ func newProduceCmd() *cobra.Command {
 	pf.Int64Var(&timestampMS, "timestamp", 0, "alias for --timestamp-ms")
 	pf.IntVar(&f.lingerMS, "linger-ms", 5, "maximum wait for more records in a batch, in milliseconds (0 disables waiting)")
 	pf.Int32Var(&f.batchSize, "batch-size", 1_000_000, "maximum uncompressed batch size per partition in bytes (minimum 512)")
+	pf.DurationVar(&f.deliveryTimeout, "delivery-timeout", 0, "give up on records not delivered within this time, for example 30s (0 retries without limit)")
 	pf.Int32VarP(&f.partition, "partition", "p", -1, "force partition (default: hash by key)")
 	pf.StringVarP(&f.format, "format", "f", "raw", "input value format: raw|avro (avro reads one JSON value per line)")
 	pf.StringVar(&f.schemaSubject, "schema-subject", "", "registry subject, latest version (default: <topic>-value)")
@@ -207,6 +216,11 @@ func produceInput(ctx context.Context, c *kgo.Client, in io.Reader, f *produceFl
 	deliveryCtx, cancelDelivery := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelDelivery()
 	stopGrace := context.AfterFunc(ctx, func() {
+		// Nothing was sent if the credentials never worked.
+		if authRejection(ctx) != nil {
+			cancelDelivery()
+			return
+		}
 		select {
 		case <-time.After(10 * time.Second):
 			cancelDelivery()
@@ -283,6 +297,9 @@ read:
 
 	// Even a failed read must drain records already submitted.
 	if err := c.Flush(deliveryCtx); err != nil {
+		if rejected := authRejection(ctx); rejected != nil {
+			return 0, fmt.Errorf("produce: %w (0 messages delivered)", rejected)
+		}
 		return 0, fmt.Errorf("flush: %w", err)
 	}
 	pending.Wait()

@@ -16,6 +16,7 @@ type ProducerOptions struct {
 	Linger          time.Duration
 	BatchBytes      int32
 	ManualPartition bool
+	DeliveryTimeout time.Duration // 0 retries without limit
 }
 
 // NewProducer builds a *kgo.Client tuned for producing. It returns an error
@@ -29,6 +30,11 @@ func NewProducer(client ClientOptions, p ProducerOptions) (*kgo.Client, error) {
 	}
 	if p.BatchBytes != 0 {
 		extra = append(extra, kgo.ProducerBatchMaxBytes(p.BatchBytes))
+	}
+	if p.DeliveryTimeout > 0 {
+		// Without the second option, a record already sent to a broker that
+		// disappears would still be retried forever.
+		extra = append(extra, kgo.RecordDeliveryTimeout(p.DeliveryTimeout), kgo.AllowIdempotentProduceCancellation())
 	}
 	if p.ManualPartition {
 		extra = append(extra, kgo.RecordPartitioner(kgo.ManualPartitioner()))

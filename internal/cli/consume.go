@@ -67,6 +67,8 @@ func newConsumeCmd() *cobra.Command {
 			}
 			ctx, cancel := signalContext()
 			defer cancel()
+			ctx, watch, unwatch := watchConnections(ctx, cmd.ErrOrStderr())
+			defer unwatch()
 
 			clientOpts, err := clientOptions(cmd)
 			if err != nil {
@@ -77,6 +79,7 @@ func newConsumeCmd() *cobra.Command {
 			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts,
 				kgo.WithPools(make(recordPool, 4)), kgo.FetchMaxBytes(1<<20))
 			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts, stats.options()...)
+			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts, kgo.WithHooks(watch))
 			var offsets *outputOffsets
 			if f.commit || f.autoCommit {
 				offsets = newOutputOffsets(f.autoCommit)
@@ -121,7 +124,11 @@ func newConsumeCmd() *cobra.Command {
 				return err
 			}
 
-			return consumeRecords(ctx, c, fmtter, cmd.OutOrStdout(), cmd.ErrOrStderr(), f.limit, offsets, stats)
+			err = consumeRecords(ctx, c, fmtter, cmd.OutOrStdout(), cmd.ErrOrStderr(), f.limit, offsets, stats)
+			if rejected := authRejection(ctx); rejected != nil {
+				return rejected
+			}
+			return err
 		},
 	}
 
