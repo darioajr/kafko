@@ -205,12 +205,14 @@ func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatt
 	for {
 		fetches := c.PollFetches(ctx)
 		if ctx.Err() != nil {
-			return offsets.commit(c)
+			return offsets.commit(ctx, c, stderr)
 		}
 		if offsets != nil {
-			if errs := fetches.Errors(); len(errs) > 0 {
-				stats.addError()
-				return fmt.Errorf("fetch: %w", errs[0].Err)
+			for _, e := range fetches.Errors() {
+				if !sessionRetriable(e.Err) {
+					stats.addError()
+					return fmt.Errorf("fetch: %w", e.Err)
+				}
 			}
 		}
 		fetches.EachError(func(_ string, _ int32, err error) {
@@ -241,11 +243,11 @@ func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatt
 			return err
 		}
 		if (limit > 0 && count == limit) || ctx.Err() != nil {
-			return offsets.commit(c)
+			return offsets.commit(ctx, c, stderr)
 		}
 		if offsets != nil {
 			if offsets.auto {
-				if err := offsets.commit(c); err != nil {
+				if err := offsets.commit(ctx, c, stderr); err != nil {
 					return err
 				}
 			}
