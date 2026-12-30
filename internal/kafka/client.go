@@ -44,6 +44,7 @@ type ClientOptions struct {
 	Brokers   []string
 	ClientID  string // defaults to "kafko"
 	Auth      AuthOptions
+	Logger    kgo.Logger // nil disables client logs
 	ExtraOpts []kgo.Opt
 }
 
@@ -81,6 +82,9 @@ func NewClient(opts ClientOptions) (*kgo.Client, error) {
 		kopts = append(kopts, kgo.SASL(saslMech))
 	}
 
+	if opts.Logger != nil {
+		kopts = append(kopts, kgo.WithLogger(opts.Logger))
+	}
 	kopts = append(kopts, opts.ExtraOpts...)
 
 	return kgo.NewClient(kopts...)

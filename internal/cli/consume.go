@@ -32,6 +32,7 @@ type consumeFlags struct {
 	protoMessage       string
 	registry           registryFlags
 	avroKey            bool
+	stats              string
 }
 
 func newConsumeCmd() *cobra.Command {
@@ -60,10 +61,14 @@ func newConsumeCmd() *cobra.Command {
 			if f.avroKey && f.format != "avro" {
 				return fmt.Errorf("--avro-key requires --format avro")
 			}
+			stats, err := newRunStats("consume", f.stats)
+			if err != nil {
+				return err
+			}
 			ctx, cancel := signalContext()
 			defer cancel()
 
-			clientOpts, err := resolveClientOptions()
+			clientOpts, err := clientOptions(cmd)
 			if err != nil {
 				return err
 			}
@@ -71,6 +76,7 @@ func newConsumeCmd() *cobra.Command {
 			// can recycle them immediately after formatting.
 			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts,
 				kgo.WithPools(make(recordPool, 4)), kgo.FetchMaxBytes(1<<20))
+			clientOpts.ExtraOpts = append(clientOpts.ExtraOpts, stats.options()...)
 			var offsets *outputOffsets
 			if f.commit || f.autoCommit {
 				offsets = newOutputOffsets(f.autoCommit)
@@ -86,7 +92,9 @@ func newConsumeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { stats.print(cmd.ErrOrStderr()) }()
 			defer c.CloseAllowingRebalance()
+			defer stats.finish()
 
 			fmtOpts := format.Options{
 				Format:       f.format,
@@ -100,7 +108,7 @@ func newConsumeCmd() *cobra.Command {
 				AvroKey:      f.avroKey,
 			}
 			if f.format == "avro" {
-				registry, err := f.registry.open()
+				registry, err := f.registry.open(cmd)
 				if err != nil {
 					return err
 				}
@@ -113,7 +121,7 @@ func newConsumeCmd() *cobra.Command {
 				return err
 			}
 
-			return consumeRecords(ctx, c, fmtter, cmd.OutOrStdout(), cmd.ErrOrStderr(), f.limit, offsets)
+			return consumeRecords(ctx, c, fmtter, cmd.OutOrStdout(), cmd.ErrOrStderr(), f.limit, offsets, stats)
 		},
 	}
 
@@ -137,6 +145,7 @@ func newConsumeCmd() *cobra.Command {
 	pf.StringVar(&f.protoMessage, "proto-message", "", "fully-qualified protobuf message name (for -f proto)")
 	pf.BoolVar(&f.avroKey, "avro-key", false, "decode the key as registry-framed Avro too (for -f avro)")
 	f.registry.register(cmd)
+	addStatsFlag(cmd, &f.stats)
 
 	return cmd
 }
@@ -165,7 +174,7 @@ func (p recordPool) PutRecords(records []kgo.Record) {
 	}
 }
 
-func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatter, out, stderr io.Writer, limit int64, offsets *outputOffsets) error {
+func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatter, out, stderr io.Writer, limit int64, offsets *outputOffsets, stats *runStats) error {
 	buf := bufio.NewWriterSize(out, 64<<10)
 	var w io.Writer = buf
 	if format.ShouldColorize(out) {
@@ -180,16 +189,23 @@ func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatt
 		}
 		if offsets != nil {
 			if errs := fetches.Errors(); len(errs) > 0 {
+				stats.addError()
 				return fmt.Errorf("fetch: %w", errs[0].Err)
 			}
 		}
 		fetches.EachError(func(_ string, _ int32, err error) {
+			stats.addError()
 			fmt.Fprintf(stderr, "kafko: %v\n", err)
 		})
 		for r := range fetches.RecordsAll() {
 			err := formatter.WriteRecord(w, r)
 			if err == nil && offsets != nil {
 				offsets.record(r)
+			}
+			if err == nil {
+				stats.addRecord(r)
+			} else {
+				stats.addError()
 			}
 			r.Recycle()
 			if err != nil {

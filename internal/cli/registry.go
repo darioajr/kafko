@@ -18,7 +18,7 @@ func (f *registryFlags) register(cmd *cobra.Command) {
 }
 
 // open merges the flags on top of the active profile.
-func (f *registryFlags) open() (*kafka.Registry, error) {
+func (f *registryFlags) open(cmd *cobra.Command) (*kafka.Registry, error) {
 	cfg, err := config.Load(globalOpts.ConfigDir)
 	if err != nil {
 		return nil, err
@@ -32,5 +32,6 @@ func (f *registryFlags) open() (*kafka.Registry, error) {
 		Username: pickString(f.username, prof.SchemaRegistryUsername),
 		CAFile:   pickString(f.caFile, prof.SchemaRegistryCAFile),
 		TLSFIPS:  globalOpts.TLSFIPS || prof.TLSFIPS,
+		Logger:   verboseLogger(cmd),
 	})
 }

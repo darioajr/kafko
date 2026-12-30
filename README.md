@@ -159,6 +159,33 @@ With `--acks all` on modern Kafka, the producer can keep up to five requests in 
 
 ---
 
+## Diagnostics
+
+Add `-v` to any command to log client activity to stderr, including connections, authentication, retries, rebalances and registry requests. Record contents, passwords and tokens are not logged. Topic names, group names and broker addresses are.
+
+```sh
+kafko -v topics list
+kafko consume -t orders -G reader -v 2> kafko.log
+kafko tui -v 2> kafko.log                              # the TUI needs stderr redirected
+```
+
+A command that seems stuck is often retrying. `-v` shows the reason, for example a refused connection or a wrong password.
+
+`consume` and `produce` accept `--stats text` or `--stats json` to print a summary to stderr at exit, including after an error or Ctrl+C.
+
+```sh
+kafko produce -t events --stats json < events.jsonl
+```
+
+| Field | Meaning |
+|---|---|
+| `records`, `bytes` | Records printed or delivered, and the size of their keys and values |
+| `elapsed_ms`, `records_per_second`, `bytes_per_second` | Time since the command started, including connecting and waiting for records |
+| `errors` | Failed fetches, records that could not be printed or records that were not delivered |
+| `failed_requests`, `failed_connections` | Network and authentication failures, including ones that a retry recovered from |
+
+---
+
 ## Consumer groups and lag
 
 ```sh

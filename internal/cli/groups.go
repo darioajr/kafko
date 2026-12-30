@@ -34,7 +34,7 @@ func newGroupsListCmd() *cobra.Command {
 			ctx, cancel := adminContext()
 			defer cancel()
 
-			adm, closeFn, err := newAdminClient()
+			adm, closeFn, err := newAdminClient(cmd)
 			if err != nil {
 				return err
 			}
@@ -70,7 +70,7 @@ func newGroupsDescribeCmd() *cobra.Command {
 			ctx, cancel := adminContext()
 			defer cancel()
 
-			adm, closeFn, err := newAdminClient()
+			adm, closeFn, err := newAdminClient(cmd)
 			if err != nil {
 				return err
 			}
