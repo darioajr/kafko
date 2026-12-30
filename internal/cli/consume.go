@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
+	"time"
 
 	"github.com/darioajr/kafko/internal/format"
 	"github.com/darioajr/kafko/internal/kafka"
 	"github.com/darioajr/kafko/internal/transform"
 	"github.com/spf13/cobra"
 	"github.com/twmb/avro"
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -122,6 +126,11 @@ func newConsumeCmd() *cobra.Command {
 			defer func() { stats.print(cmd.ErrOrStderr()) }()
 			defer c.CloseAllowingRebalance()
 			defer stats.finish()
+			if f.partition >= 0 {
+				if err := checkPartition(ctx, c, f.topics, f.partition); err != nil {
+					return err
+				}
+			}
 
 			fmtOpts := format.Options{
 				Format:       f.format,
@@ -170,7 +179,7 @@ func newConsumeCmd() *cobra.Command {
 	pf.BoolVar(&f.autoCommit, "auto-commit", false, "commit after each successfully flushed fetch (requires -G)")
 	cmd.MarkFlagsMutuallyExclusive("commit", "auto-commit")
 	pf.BoolVar(&f.fromBeginning, "from-beginning", false, "start at the earliest offset")
-	pf.Int32VarP(&f.partition, "partition", "p", -1, "read only this partition of each topic (default: all)")
+	pf.Int32VarP(&f.partition, "partition", "p", -1, "read only this partition, which every topic must have (default: all)")
 	pf.Int64VarP(&f.offset, "offset", "o", -1, "starting offset, requires --partition (default: the end, or the start with --from-beginning)")
 	pf.StringVarP(&f.format, "format", "f", "raw", "output format: raw|json|hex|base64|msgpack|proto|avro")
 	pf.BoolVar(&f.pretty, "pretty", false, "pretty-print + colorize JSON output (json/msgpack/proto/avro)")
@@ -188,6 +197,38 @@ func newConsumeCmd() *cobra.Command {
 	addStatsFlag(cmd, &f.stats)
 
 	return cmd
+}
+
+// checkPartition returns an error if any topic lacks the partition. The client
+// would wait for it without a message.
+func checkPartition(ctx context.Context, c *kgo.Client, topics []string, partition int32) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(globalOpts.Timeout)*time.Second)
+	defer cancel()
+	// This request never creates a topic.
+	md, err := kadm.NewClient(c).Metadata(ctx, topics...)
+	if err != nil {
+		// Nothing is known about the topics. Consuming reports connection
+		// problems and waits for the brokers, as it does without a partition.
+		return nil
+	}
+	var problems []string
+	for _, t := range topics {
+		d, ok := md.Topics[t]
+		switch {
+		case !ok || errors.Is(d.Err, kerr.UnknownTopicOrPartition):
+			problems = append(problems, fmt.Sprintf("topic %q not found", t))
+		case d.Err != nil && !kerr.IsRetriable(d.Err):
+			problems = append(problems, fmt.Sprintf("topic %q: %v", t, d.Err))
+		case d.Err == nil:
+			if _, ok := d.Partitions[partition]; !ok {
+				problems = append(problems, fmt.Sprintf("topic %q has no partition %d, the last one is %d", t, partition, len(d.Partitions)-1))
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
 }
 
 // Keep a bounded number of decoded batches available for the next fetch.

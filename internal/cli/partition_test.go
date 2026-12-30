@@ -56,3 +56,25 @@ func TestConsumePartition(t *testing.T) {
 		}
 	}
 }
+
+func TestConsumeMissingPartition(t *testing.T) {
+	// Automatic creation is on, and the check must not trigger it.
+	c, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.AllowAutoTopicCreation(), kfake.SeedTopics(3, "a"), kfake.SeedTopics(1, "b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	addrs := c.ListenAddrs()
+	for args, want := range map[string]string{
+		"-t a -p 3 --from-beginning": `topic "a" has no partition 3, the last one is 2`,
+		"-t a -p 9 -o 0":             `topic "a" has no partition 9, the last one is 2`,
+		"-t a -t b -t c -p 1":        `topic "b" has no partition 1, the last one is 0; topic "c" not found`,
+	} {
+		if out, _, err := runCLI(t, addrs, "", append([]string{"consume"}, strings.Fields(args)...)...); err == nil || err.Error() != want || out != "" {
+			t.Errorf("%s: output %q, error %v", args, out, err)
+		}
+	}
+	if out, _, err := runCLI(t, addrs, "", "topics", "list"); err != nil || strings.Contains(out, "c ") {
+		t.Fatalf("%q %v", out, err)
+	}
+}
