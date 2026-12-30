@@ -52,7 +52,7 @@ CONSUME_N=2000000 TOOLS="./bin/kafko kcat" OUT=bench/results/large make bench
 - **Resources** reports peak resident memory from one additional consume run and executable size plus discoverable non-system libraries, in MiB. The script uses `otool -L` on macOS and `ldd` on Linux. The latter excludes the C runtime. Only benchmark trusted local binaries.
 - **Java** includes container exec and JVM startup. The console clients connect from inside the broker container, avoiding host port forwarding. The host cannot measure the JVM's peak RSS this way.
 
-The timer includes startup and shutdown. A single broker with replication factor one does not measure multi-replica acknowledgement latency. On macOS the VM network path can dominate uncompressed throughput. Check the spread across runs before interpreting small differences.
+The timer includes startup and shutdown. A single broker with replication factor one does not measure multi-replica acknowledgement latency. See [three brokers](#three-brokers) for that. On macOS the VM network path can dominate uncompressed throughput. Check the spread across runs before interpreting small differences.
 
 ## Payload sizes and compression
 
@@ -133,6 +133,90 @@ Other data with 1 KiB values:
 - Go's zstd is slower than both others for 100 KiB JSON values. At 10 KiB the difference is close to the spread. Rust's LZ4 is slower than the others on JSON but its output is smaller.
 - Random data gains nothing from compression. With 100-byte random values, gzip and zstd make Go slower.
 - The standard deviation is about 5% of the mean for half of the measurements and reaches 50% in one kcat cell. Do not read much into small differences.
+
+## Three brokers
+
+`make cluster-up` starts three Kafka 4.3.1 KRaft nodes, each both broker and controller, on `127.0.0.1:19092` to `19094`. Internal topics have replication factor three and `min.insync.replicas` is 2, so `acks=all` needs two replicas and the cluster survives the loss of one broker. The setup is in [cluster.sh](cluster.sh).
+
+```sh
+make cluster-up
+make bench-cluster  # the suite of make bench with replication factor three
+make bench-load     # sustained load while one broker restarts, about 15 minutes
+make cluster-down   # removes the brokers and their data
+```
+
+Set `CLUSTER_PORT` to move the three ports, using the same value for every target. `make bench-cluster` takes the options of `make bench` and writes to `bench/results/cluster`. Both `bench.sh` and `matrix.py` accept `REPLICATION`, which defaults to 1.
+
+`make bench-load` needs Python 3.9 or later. It writes `load.md`, `load.csv` and a per-second `timeline.csv` to `bench/results/load`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SCENARIOS` | `steady stop kill` | No fault, a clean stop, or `kill -9` of one broker |
+| `RATE` | `20000` | Records per second from all producers together |
+| `VALUE_SIZE` | `1024` | Value bytes |
+| `PRODUCERS`, `CONSUMERS` | `4`, `3` | `kafko` processes. The consumers form one group. |
+| `PARTITIONS` | `48` | Partitions of the topic, replication factor three |
+| `DURATION` | `60` | Measured seconds per run, after five unmeasured seconds |
+| `DOWNTIME` | `10` | Seconds from the fault until the broker starts again |
+| `RUNS` | `3` | Runs per scenario. They hit broker 1, 2 and 3 in turn. |
+
+- **Fault.** The broker goes down after a quarter of `DURATION`. It is always the one that coordinates the consumer group, which is the harder case. A broker that only leads partitions should disturb the group less.
+- **Latency** runs from the time a record was scheduled to its arrival at the consumer. Records that wait behind a stalled producer therefore show the whole delay.
+- **Checks.** Every record carries its producer and sequence number. After each run the script reads the whole topic and counts lost and repeated records, both in the topic and as seen by the group.
+- **Consumers** run with `--auto-commit`. One that exits is started again after a second, as a service manager would do, and counted.
+
+### Limits of one machine
+
+All brokers and clients share one CPU, disk and page cache, and the brokers share one VM. This setup shows how the clients behave when a broker fails. It does not predict the throughput or latency of a real cluster:
+
+- Three replicas cost three times the disk writes on the same disk, and the brokers compete with the clients for CPU.
+- Replication crosses no real network. There is no latency between racks or zones, no packet loss and no partition.
+- A killed container is a process crash. Its data remains in the page cache of the VM, so this does not test power loss.
+- On macOS all client traffic passes through the port forwarding of the VM.
+
+### Cost of replication
+
+Measured on 2026-12-30 with the machine and versions listed under [Results](#results), three brokers in the same VM and Go commit `5c0091b`. Each cell has six timed runs, three in each of two rounds. A round ran replication factor one, then three. Wall time in ms, mean ± standard deviation:
+
+| Scenario | Go RF 1 | Go RF 3 | kcat RF 1 | kcat RF 3 | Rust RF 1 | Rust RF 3 |
+|---|--:|--:|--:|--:|--:|--:|
+| Metadata | 10.2 ± 0.2 | 9.7 ± 0.6 | 96.4 ± 17.2 | 89.8 ± 5.7 | 11.1 ± 7.0 | 8.5 ± 0.8 |
+| Consume 1M, 100 B | 457 ± 60 | 407 ± 38 | 491 ± 26 | 494 ± 109 | 1818 ± 808 | 1297 ± 219 |
+| Produce 200k, 100 B | 229 ± 19 | 241 ± 26 | 219 ± 17 | 273 ± 11 | 224 ± 51 | 256 ± 25 |
+| Produce 200k, 100 B, LZ4 | 84 ± 16 | 96 ± 20 | 95 ± 7 | 92 ± 5 | 85 ± 9 | 80 ± 2 |
+| Produce 65.5 MB JSON, 1 KiB | 556 ± 10 | 622 ± 60 | 647 ± 22 | 700 ± 44 | 577 ± 55 | 620 ± 40 |
+| Produce 65.5 MB JSON, 1 KiB, LZ4 | 206 ± 20 | 228 ± 23 | 246 ± 12 | 285 ± 23 | 447 ± 10 | 457 ± 11 |
+| Produce 65.5 MB JSON, 1 KiB, zstd | 172 ± 5 | 240 ± 61 | 205 ± 22 | 400 ± 78 | 197 ± 15 | 297 ± 37 |
+
+See [all timings](replication-5c0091b.csv).
+
+- Producing JSON with zstd took 40% longer with three replicas for Go, 51% for Rust and 95% for kcat. In the other produce scenarios the mean changed by at most 24%, often within the spread.
+- Reading does not depend on the replication factor, since consumers read from the leader. The differences in the consume row show the noise of this setup.
+- Rust took two to four times as long as the others to consume from three brokers and varied widely between rounds. The cause was not investigated.
+
+### Sustained load while a broker restarts
+
+Same day, machine and commit, with the default options: 20,000 records/s of 1 KiB (20.5 MB/s), four producers, three consumers, 48 partitions, `acks=all`. Median of three runs, with the lowest and highest in parentheses:
+
+| | No fault | Clean stop | `kill -9` |
+|---|--:|--:|--:|
+| Latency p50, ms | 13.6 (13.6–13.7) | 14.1 (13.8–14.2) | 16.4 (15.7–16.5) |
+| Latency p99, ms | 25 (23.5–32.5) | 496 (303–816) | 12254 (11297–13874) |
+| Latency max, ms | 129 (86–179) | 1296 (1105–2319) | 13596 (13311–15259) |
+| Records slower than 1 s, of 1.2 million | 0 | 4366 (628–4868) | 234999 (200306–291124) |
+| Longest silence of the group, ms | 67 (52–88) | 339 (259–822) | 8588 (8087–13674) |
+| Replicas in sync after the restart, s | — | 3.8 (3.8–4.1) | 6.4 (5.1–6.6) |
+| Lost records, repeated in the topic | 0 | 0 | 0 |
+| Consumer processes that exited | 0 | 0 | 1 (1–3) |
+| Repeated to the group | 0 | 0 | 12 (9–104) |
+
+[Results per run](load-5c0091b.csv) and [per second](load-timeline-5c0091b.csv) are available.
+
+- No run lost a record. All 11.7 million arrived in the topic exactly once and reached the group at least once.
+- A clean stop hands leadership over first, so the delay stays around one or two seconds. A second delay, 0.7 to 1.3 seconds at most, follows when the broker returns.
+- After `kill -9` the cluster waits for the broker's session to expire, nine seconds by default, before it elects new leaders. The group received nothing for 8 to 14 seconds and then caught up.
+- **The three `kill -9` runs are not the worst case.** None of them hit the active controller, which `load.csv` records for each run. In a separate 40-second run the killed broker was both coordinator and active controller. The p99 latency was 23.2 s and the maximum 24.6 s, about twice as long, again with nothing lost. That is a single observation and is not in the table.
+- **Consumers can exit when their coordinator is killed.** `consume --auto-commit` gives each commit ten seconds, which this failover can exceed. The process then stops with `commit offsets: context deadline exceeded`. At least one of the three consumers exited in every `kill` run. Records it had printed but not committed are delivered again, so run it under a supervisor and expect repeats.
 
 ## Extended comparison with kafko-rs v0.3.0
 

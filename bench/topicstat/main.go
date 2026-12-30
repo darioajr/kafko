@@ -1,6 +1,7 @@
-// Command topicstat prints how many records a topic holds and how many bytes
-// its log uses on the brokers, as JSON. The benchmark uses it to measure the
-// compressed size in the same way for every client.
+// Command topicstat prints how many records a topic holds, how many bytes its
+// log uses on the brokers and how many partitions miss a replica, as JSON.
+// With a group it also prints the broker that coordinates it. The
+// benchmarks use it to measure every client in the same way.
 package main
 
 import (
@@ -17,17 +18,17 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: topicstat <brokers> <topic>")
+	if len(os.Args) != 3 && len(os.Args) != 4 {
+		fmt.Fprintln(os.Stderr, "usage: topicstat <brokers> <topic> [group]")
 		os.Exit(2)
 	}
-	if err := run(os.Args[1], os.Args[2]); err != nil {
+	if err := run(os.Args[1], os.Args[2], os.Args[3:]); err != nil {
 		fmt.Fprintln(os.Stderr, "topicstat:", err)
 		os.Exit(1)
 	}
 }
 
-func run(brokers, topic string) error {
+func run(brokers, topic string, groups []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cl, err := kgo.NewClient(kgo.SeedBrokers(strings.Split(brokers, ",")...))
@@ -44,6 +45,26 @@ func run(brokers, topic string) error {
 	var stat struct {
 		Records int64 `json:"records"`
 		Bytes   int64 `json:"bytes"` // one replica of each partition
+		// Partitions with fewer in-sync replicas than replicas.
+		UnderReplicated int `json:"under_replicated"`
+		// Broker that coordinates the group given as an argument.
+		Coordinator int32 `json:"coordinator,omitempty"`
+	}
+	for _, group := range groups {
+		found := adm.FindGroupCoordinators(ctx, group)
+		if err := found.Error(); err != nil {
+			return err
+		}
+		stat.Coordinator = found[group].NodeID
+	}
+	topics, err := adm.ListTopics(ctx, topic)
+	if err != nil {
+		return err
+	}
+	for _, p := range topics[topic].Partitions {
+		if len(p.ISR) < len(p.Replicas) {
+			stat.UnderReplicated++
+		}
 	}
 	partitions := make([]int32, 0, len(ends[topic]))
 	ends.Each(func(o kadm.ListedOffset) {
