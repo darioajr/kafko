@@ -7,11 +7,9 @@ import (
 	"io"
 
 	"github.com/twmb/franz-go/pkg/kgo"
-	"github.com/twmb/franz-go/pkg/sr"
 )
 
-// avroFormatter decodes values framed with the Confluent wire format: a zero
-// byte, a 4-byte schema ID and the Avro binary encoding.
+// avroFormatter decodes records written with a Confluent-compatible registry.
 type avroFormatter struct{ opts Options }
 
 func newAvroFormatter(opts Options) (Formatter, error) {
@@ -31,14 +29,14 @@ func (f *avroFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 	}
 	// Leave tombstones as null.
 	if r.Value != nil {
-		value, err := f.decode(r.Value)
+		value, err := f.decode(r, false)
 		if err != nil {
 			return fmt.Errorf("avro decode value (%s/%d@%d): %w", r.Topic, r.Partition, r.Offset, err)
 		}
 		rec.Value = value
 	}
 	if f.opts.AvroKey && r.Key != nil {
-		key, err := f.decode(r.Key)
+		key, err := f.decode(r, true)
 		if err != nil {
 			return fmt.Errorf("avro decode key (%s/%d@%d): %w", r.Topic, r.Partition, r.Offset, err)
 		}
@@ -50,22 +48,22 @@ func (f *avroFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 	return writeJSON(w, rec, f.opts.Pretty)
 }
 
-func (f *avroFormatter) decode(b []byte) (json.RawMessage, error) {
-	id, payload, err := new(sr.ConfluentHeader).DecodeID(b)
+func (f *avroFormatter) decode(r *kgo.Record, key bool) (json.RawMessage, error) {
+	framed, err := parseFraming(r, key, false)
 	if err != nil {
-		return nil, fmt.Errorf("no Confluent schema header: %w", err)
+		return nil, err
 	}
-	schema, err := f.opts.AvroSchema(id)
+	schema, err := f.opts.AvroSchema(framed.schema)
 	if err != nil {
 		return nil, err
 	}
 	var native any
-	rest, err := schema.Decode(payload, &native)
+	rest, err := schema.Decode(framed.payload, &native)
 	if err != nil {
-		return nil, fmt.Errorf("schema ID %d: %w", id, err)
+		return nil, fmt.Errorf("%s: %w", framed.schema, err)
 	}
 	if len(rest) > 0 {
-		return nil, fmt.Errorf("schema ID %d: %d unexpected trailing bytes", id, len(rest))
+		return nil, fmt.Errorf("%s: %d unexpected trailing bytes", framed.schema, len(rest))
 	}
 	return schema.EncodeJSON(native)
 }

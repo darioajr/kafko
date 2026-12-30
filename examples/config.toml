@@ -62,7 +62,7 @@ kerberos_service = "kafka"
 kerberos_principal = "reader@EXAMPLE.ORG"
 kerberos_keytab = "/run/secrets/reader.keytab"
 
-# Used by -f avro. Inject KAFKO_SCHEMA_REGISTRY_PASSWORD at runtime,
+# Used by -f avro and -f proto. Inject KAFKO_SCHEMA_REGISTRY_PASSWORD at runtime,
 # or omit the username and set KAFKO_SCHEMA_REGISTRY_TOKEN.
 [profiles.avro]
 brokers = ["broker.example.org:9093"]

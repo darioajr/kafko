@@ -12,7 +12,7 @@ type registryFlags struct {
 
 func (f *registryFlags) register(cmd *cobra.Command) {
 	pf := cmd.Flags()
-	pf.StringVar(&f.url, "schema-registry", "", "Confluent-compatible Schema Registry URL (for -f avro)")
+	pf.StringVar(&f.url, "schema-registry", "", "Confluent-compatible Schema Registry URL (for -f avro and -f proto)")
 	pf.StringVar(&f.username, "schema-registry-username", "", "registry username, with KAFKO_SCHEMA_REGISTRY_PASSWORD")
 	pf.StringVar(&f.caFile, "schema-registry-ca", "", "PEM CA for the registry")
 }

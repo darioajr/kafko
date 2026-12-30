@@ -341,7 +341,7 @@ Run `kafko <cmd> --help` for the full flag set.
 | `hex` | Hex-encoded value (and key with `-K`) |
 | `base64` | Base64-encoded value (and key with `-K`) |
 | `msgpack` | Decode MessagePack and render as JSON |
-| `proto` | Decode Protobuf via descriptor file (`--proto-file`, `--proto-message`) |
+| `proto` | Decode Protobuf with a Schema Registry (`--schema-registry`) or a descriptor file (`--proto-file`, `--proto-message`) |
 | `avro` | Decode Avro with schemas from a Confluent-compatible Schema Registry (`--schema-registry`) |
 
 ### Repeated headers
@@ -353,7 +353,18 @@ kafko consume -t orders --from-beginning -H -f json
 
 Raw output preserves wire order. JSON, MessagePack, Protobuf and Avro render `"headers":{"a":["1","2"],"b":"x"}`. Repetition or invalid UTF-8 also adds ordered `header_entries` with base64 bytes. [See null, empty and binary examples](docs/tutorial.md#follow-a-record-through-a-local-broker).
 
-### Protobuf example
+### Protobuf with a Schema Registry
+
+```sh
+kafko consume -t orders -f proto --schema-registry http://localhost:8081
+```
+
+Each record names its schema and message, including nested messages. Imports come from the schema references. The standard `google/protobuf` files and the `confluent` ones are built in. A `google/type` import must be registered as a reference, which Confluent serializers skip by default. Connection settings are the same as for [Avro](#avro-with-a-schema-registry). Keys are printed as text.
+
+### Protobuf with a descriptor file
+
+`--proto-file` takes precedence over a registry and expects values without a registry header.
+
 
 Generate a descriptor set:
 
@@ -368,6 +379,10 @@ kafko consume -t orders -f proto \
   --proto-file=order.desc --proto-message=com.example.Order --pretty
 ```
 
+### JSON Schema records
+
+`-f json` removes the registry header from keys and values and prints the JSON. It needs no registry and does not validate against the schema. A bare number with a header is still printed as a string, because an Avro or Protobuf payload can look the same.
+
 ### Avro with a Schema Registry
 
 ```sh
@@ -379,6 +394,8 @@ echo '{"id":1}' | kafko produce -t orders -f avro --schema-registry http://local
 ```
 
 `consume` fetches each schema once per run, including its references. Add `--avro-key` when keys are Avro too. A record that cannot be decoded stops the command.
+
+For Avro and Protobuf, the schema ID or GUID can also come from the `__value_schema_id` and `__key_schema_id` record headers that newer serializers write.
 
 Values follow the Avro JSON encoding with unions written without a type wrapper. Bytes and decimals appear as escaped strings, and timestamps as numbers. `produce` accepts the same form, and also plain numbers for decimals.
 
