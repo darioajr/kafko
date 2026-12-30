@@ -12,7 +12,9 @@ import (
 
 	"github.com/darioajr/kafko/internal/kafka"
 	"github.com/spf13/cobra"
+	"github.com/twmb/avro"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/sr"
 )
 
 type produceFlags struct {
@@ -26,6 +28,12 @@ type produceFlags struct {
 	lingerMS    int
 	batchSize   int32
 	timestamp   time.Time
+
+	format        string
+	registry      registryFlags
+	schemaSubject string
+	schemaID      int
+	encode        func([]byte) ([]byte, error) // nil sends values unchanged
 }
 
 func newProduceCmd() *cobra.Command {
@@ -39,7 +47,8 @@ func newProduceCmd() *cobra.Command {
   echo hello | kafko produce -t orders --timestamp-ms 0 -H a=1 -H b=x -H a=2
   cat events.jsonl | kafko produce -t events --acks=all
   kafko produce -t users -K --key-separator=":" <<< "u1:{\"name\":\"alice\"}"
-  kafko produce -t logs -H trace-id=abc -H source=web < lines.txt`,
+  kafko produce -t logs -H trace-id=abc -H source=web < lines.txt
+  echo '{"id":1}' | kafko produce -t orders -f avro --schema-registry=http://localhost:8081`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if f.topic == "" {
 				return fmt.Errorf("--topic is required")
@@ -56,6 +65,18 @@ func newProduceCmd() *cobra.Command {
 			}
 			if f.lingerMS < 0 || f.lingerMS > 60_000 {
 				return fmt.Errorf("--linger-ms must be between 0 and 60000")
+			}
+
+			switch f.format {
+			case "raw", "avro":
+			default:
+				return fmt.Errorf("unsupported input format %q (use raw|avro)", f.format)
+			}
+			if f.format != "avro" && (f.schemaSubject != "" || cmd.Flags().Changed("schema-id")) {
+				return fmt.Errorf("--schema-subject and --schema-id require --format avro")
+			}
+			if cmd.Flags().Changed("schema-id") && f.schemaID <= 0 {
+				return fmt.Errorf("--schema-id must be positive")
 			}
 
 			ctx, cancel := signalContext()
@@ -82,6 +103,13 @@ func newProduceCmd() *cobra.Command {
 				return err
 			}
 
+			// Resolve the schema first so a registry failure consumes no input.
+			if f.format == "avro" {
+				if f.encode, err = avroEncoder(ctx, f); err != nil {
+					return err
+				}
+			}
+
 			lines, err := produceInput(ctx, c, cmd.InOrStdin(), f, hdrs)
 			if err != nil {
 				return err
@@ -103,8 +131,47 @@ func newProduceCmd() *cobra.Command {
 	pf.IntVar(&f.lingerMS, "linger-ms", 5, "maximum wait for more records in a batch, in milliseconds (0 disables waiting)")
 	pf.Int32Var(&f.batchSize, "batch-size", 1_000_000, "maximum uncompressed batch size per partition in bytes (minimum 512)")
 	pf.Int32VarP(&f.partition, "partition", "p", -1, "force partition (default: hash by key)")
+	pf.StringVarP(&f.format, "format", "f", "raw", "input value format: raw|avro (avro reads one JSON value per line)")
+	pf.StringVar(&f.schemaSubject, "schema-subject", "", "registry subject, latest version (default: <topic>-value)")
+	pf.IntVar(&f.schemaID, "schema-id", 0, "exact registry schema ID")
+	cmd.MarkFlagsMutuallyExclusive("schema-subject", "schema-id")
+	f.registry.register(cmd)
 
 	return cmd
+}
+
+// avroEncoder returns a function that turns a JSON value into Avro with the
+// Confluent header.
+func avroEncoder(ctx context.Context, f *produceFlags) (func([]byte) ([]byte, error), error) {
+	registry, err := f.registry.open()
+	if err != nil {
+		return nil, err
+	}
+	id := f.schemaID
+	var schema *avro.Schema
+	if id > 0 {
+		schema, err = registry.AvroByID(ctx, id)
+	} else {
+		subject := f.schemaSubject
+		if subject == "" {
+			subject = f.topic + "-value"
+		}
+		id, schema, err = registry.LatestAvro(ctx, subject)
+	}
+	if err != nil {
+		return nil, err
+	}
+	header, err := new(sr.ConfluentHeader).AppendEncode(nil, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	return func(line []byte) ([]byte, error) {
+		var native any
+		if err := schema.DecodeJSON(line, &native); err != nil {
+			return nil, err
+		}
+		return schema.AppendEncode(bytes.Clone(header), native)
+	}, nil
 }
 
 // Read complete lines together without holding back interactive input. The
@@ -166,7 +233,7 @@ func produceInput(ctx context.Context, c *kgo.Client, in io.Reader, f *produceFl
 		}
 		pending.Done()
 	}
-	var inputErr error
+	var inputErr, encodeErr error
 read:
 	for {
 		select {
@@ -182,9 +249,20 @@ read:
 					break read
 				}
 				line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+				rec := buildRecord(line, f, hdrs)
+				if f.encode != nil && rec.Value != nil {
+					value, err := f.encode(rec.Value)
+					if err != nil {
+						// Every earlier line was submitted.
+						encodeErr = fmt.Errorf("avro encode line %d: %w", sent+1, err)
+						stop()
+						break read
+					}
+					rec.Value = value
+				}
 				sent++
 				pending.Add(1)
-				c.Produce(deliveryCtx, buildRecord(line, f, hdrs), onDelivery)
+				c.Produce(deliveryCtx, rec, onDelivery)
 			}
 		}
 	}
@@ -196,6 +274,9 @@ read:
 	pending.Wait()
 	if deliveryErr != nil {
 		return delivered, fmt.Errorf("produce: %w (%d of %d messages delivered)", deliveryErr, delivered, sent)
+	}
+	if encodeErr != nil {
+		return delivered, fmt.Errorf("%w (%d messages delivered)", encodeErr, delivered)
 	}
 	if inputErr != nil {
 		return delivered, fmt.Errorf("read stdin: %w (%d messages delivered)", inputErr, delivered)
