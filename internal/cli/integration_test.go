@@ -268,7 +268,7 @@ func TestConsumeFlushError(t *testing.T) {
 	r, w := io.Pipe()
 	r.Close()
 	defer w.Close()
-	if err := consumeRecords(ctx, c, formatter, w, io.Discard, 1, nil, nil); !errors.Is(err, io.ErrClosedPipe) {
+	if err := consumeRecords(ctx, c, nil, formatter, w, io.Discard, 1, nil, nil); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("expected output failure, got %v", err)
 	}
 }

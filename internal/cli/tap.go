@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/darioajr/kafko/internal/kafka"
+	"github.com/darioajr/kafko/internal/transform"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -29,6 +30,7 @@ type tapFlags struct {
 	compression  string
 	batchSize    int32
 	stats        string
+	transform    transformFlags
 }
 
 func newTapCmd() *cobra.Command {
@@ -47,7 +49,8 @@ or rebalance.
 A new group starts at the oldest available record.`,
 		Example: `  kafko tap --from staging --to local -t orders -G orders-to-local
   kafko tap --from prod --to dr -t orders -t payments -G prod-to-dr --compression lz4
-  kafko tap --from local --to local -t orders --to-topic orders-copy -G copy`,
+  kafko tap --from local --to local -t orders --to-topic orders-copy -G copy
+  kafko tap --from prod --to staging -t orders -G masked --transform mask.wasm`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return f.run(cmd)
@@ -62,6 +65,7 @@ A new group starts at the oldest available record.`,
 	pf.StringVar(&f.partitioning, "partitioning", "same", "same: keep partition numbers, key: choose the partition by key hash")
 	pf.StringVar(&f.compression, "compression", "", "destination compression: none|gzip|snappy|lz4|zstd")
 	pf.Int32Var(&f.batchSize, "batch-size", 1_000_000, "maximum uncompressed batch size per partition in bytes (minimum 512)")
+	f.transform.register(cmd)
 	addStatsFlag(cmd, &f.stats)
 	for _, name := range []string{"from", "to", "topic", "group"} {
 		_ = cmd.MarkFlagRequired(name)
@@ -123,6 +127,12 @@ func (f *tapFlags) run(cmd *cobra.Command) error {
 	ctx, dstWatch, unwatchDst := watchConnections(ctx, cmd.ErrOrStderr())
 	defer unwatchDst()
 
+	module, err := f.transform.load(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	defer module.Close()
+
 	srcOpts, err := tapClientOptions(cmd, f.from, "KAFKO_FROM_SASL_PASSWORD")
 	if err != nil {
 		return fmt.Errorf("source: %w", err)
@@ -162,7 +172,7 @@ func (f *tapFlags) run(cmd *cobra.Command) error {
 	defer stats.finish()
 
 	fmt.Fprintf(cmd.ErrOrStderr(), "kafko: copying %s from %s to %s\n", strings.Join(f.topics, ", "), f.from, f.to)
-	err = f.copyRecords(ctx, src, dst, cmd.ErrOrStderr(), stats)
+	err = f.copyRecords(ctx, src, dst, module, cmd.ErrOrStderr(), stats)
 	if rejected := authRejection(ctx); rejected != nil {
 		return rejected
 	}
@@ -241,7 +251,7 @@ func tapMetadata(ctx context.Context, opts kafka.ClientOptions, topics []string)
 	return md, nil
 }
 
-func (f *tapFlags) copyRecords(ctx context.Context, src, dst *kgo.Client, stderr io.Writer, stats *runStats) error {
+func (f *tapFlags) copyRecords(ctx context.Context, src, dst *kgo.Client, module *transform.Module, stderr io.Writer, stats *runStats) error {
 	var lastWarning string
 	warn := func(err error) {
 		if msg := err.Error(); msg != lastWarning {
@@ -249,8 +259,14 @@ func (f *tapFlags) copyRecords(ctx context.Context, src, dst *kgo.Client, stderr
 			fmt.Fprintf(stderr, "kafko: source: %v, continuing\n", err)
 		}
 	}
+	batch := 0 // everything fetched
+	if module != nil {
+		// Rebalances wait while the module runs, and a compressed fetch can
+		// hold very many records.
+		batch = 5000
+	}
 	for {
-		fetches := src.PollFetches(ctx)
+		fetches := src.PollRecords(ctx, batch)
 		if ctx.Err() != nil {
 			// Records of an interrupted poll are not committed.
 			return nil
@@ -262,7 +278,17 @@ func (f *tapFlags) copyRecords(ctx context.Context, src, dst *kgo.Client, stderr
 			}
 			warn(e.Err)
 		}
-		last, err := f.deliver(ctx, dst, fetches, stats)
+		last := lastRecords(fetches)
+		// Transform the whole batch first, so that a failing module leaves
+		// nothing of it on the destination.
+		if err := transformFetches(ctx, module, fetches); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			stats.addError()
+			return fmt.Errorf("%w (nothing of this batch was copied)", err)
+		}
+		err := f.deliver(ctx, dst, fetches, stats)
 		if err != nil {
 			return fmt.Errorf("destination: %w (source offsets of this batch were not committed)", err)
 		}
@@ -291,10 +317,20 @@ func (f *tapFlags) copyRecords(ctx context.Context, src, dst *kgo.Client, stderr
 	}
 }
 
+// lastRecords returns the last fetched record of each source partition.
+func lastRecords(fetches kgo.Fetches) []*kgo.Record {
+	var last []*kgo.Record
+	fetches.EachPartition(func(p kgo.FetchTopicPartition) {
+		if len(p.Records) > 0 {
+			last = append(last, p.Records[len(p.Records)-1])
+		}
+	})
+	return last
+}
+
 // deliver writes every fetched record and waits for all acknowledgements. It
-// returns the last record of each source partition, or an error if any record
-// was not acknowledged.
-func (f *tapFlags) deliver(ctx context.Context, dst *kgo.Client, fetches kgo.Fetches, stats *runStats) ([]*kgo.Record, error) {
+// returns an error if any record was not acknowledged.
+func (f *tapFlags) deliver(ctx context.Context, dst *kgo.Client, fetches kgo.Fetches, stats *runStats) error {
 	// After a signal, give records already read ten seconds to finish.
 	deliveryCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
@@ -328,12 +364,7 @@ func (f *tapFlags) deliver(ctx context.Context, dst *kgo.Client, fetches kgo.Fet
 		}
 		pending.Done()
 	}
-	var last []*kgo.Record
 	fetches.EachPartition(func(p kgo.FetchTopicPartition) {
-		if len(p.Records) == 0 {
-			return
-		}
-		last = append(last, p.Records[len(p.Records)-1])
 		for _, r := range p.Records {
 			if sendCtx.Err() != nil {
 				return
@@ -353,20 +384,17 @@ func (f *tapFlags) deliver(ctx context.Context, dst *kgo.Client, fetches kgo.Fet
 		err := dst.AbortBufferedRecords(abortCtx)
 		cancelAbort()
 		if err != nil {
-			return nil, fmt.Errorf("no answer for records already sent: %w", flushErr)
+			return fmt.Errorf("no answer for records already sent: %w", flushErr)
 		}
 	}
 	pending.Wait()
 	if firstErr != nil {
-		return nil, firstErr
+		return firstErr
 	}
 	if flushErr != nil {
-		return nil, flushErr
+		return flushErr
 	}
-	if err := sendCtx.Err(); err != nil {
-		return nil, err
-	}
-	return last, nil
+	return sendCtx.Err()
 }
 
 // tapRecoverable reports whether the source client can continue by itself.

@@ -265,6 +265,28 @@ kafko -c staging groups reset-offsets orders-to-local -t orders --to-latest --ex
 
 ---
 
+## Transform records with WebAssembly
+
+`consume` and `tap` can run a WebAssembly module on every record. The module changes the key, value and headers, drops the record or passes it on. Unlike a text pipe, it sees headers, null values and binary data.
+
+The [example module](examples/transform/main.go) drops test orders and hides email addresses. It builds with the standard Go toolchain:
+
+```sh
+GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o mask.wasm ./examples/transform
+
+kafko consume -t orders --from-beginning --transform mask.wasm
+kafko tap --from prod --to staging -t orders -G masked-orders --transform mask.wasm
+```
+
+- **Isolation.** A module has no access to files, the network, environment variables or arguments. What it prints goes to stderr.
+- **Limits.** A module can use 128 MiB of memory and five seconds per record.
+- **Failures.** If the module crashes or exceeds a limit, kafko stops with an error that names the record. The offset of that record is not committed, and `tap` copies nothing of the current batch. A restart meets the same record again, so a module should drop or pass on records it cannot handle.
+- **Speed.** The checks behind the time limit make a module several times slower. For a module you trust, `--transform-timeout 0` removes them.
+
+See [writing modules](docs/transforms.md) for the interface, other languages and measurements.
+
+---
+
 ## Topic settings and partitions
 
 ```sh
@@ -568,7 +590,7 @@ Requires Go 1.26.12+.
 - [x] Avro via Apicurio Registry
 - [x] OAUTHBEARER with token rotation and enterprise OIDC
 - [x] AWS MSK IAM
-- [ ] Plugin pipeline (WASM transforms on records) ([#7](https://github.com/darioajr/kafko/issues/7))
+- [x] WebAssembly transforms on records
 - [x] `kafko tap` — durable replicator between clusters
 - [ ] Web UI (`kafko serve`) sharing the same engine
 

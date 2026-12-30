@@ -9,6 +9,7 @@ import (
 
 	"github.com/darioajr/kafko/internal/format"
 	"github.com/darioajr/kafko/internal/kafka"
+	"github.com/darioajr/kafko/internal/transform"
 	"github.com/spf13/cobra"
 	"github.com/twmb/avro"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -34,6 +35,7 @@ type consumeFlags struct {
 	registry           registryFlags
 	avroKey            bool
 	stats              string
+	transform          transformFlags
 }
 
 func newConsumeCmd() *cobra.Command {
@@ -51,7 +53,8 @@ func newConsumeCmd() *cobra.Command {
   kafko consume -t events -f msgpack --pretty
   kafko consume -t orders -f proto --proto-file=order.desc --proto-message=Order
   kafko consume -t orders -f avro --schema-registry=http://localhost:8081
-  kafko consume -t orders -f proto --schema-registry=http://localhost:8081`,
+  kafko consume -t orders -f proto --schema-registry=http://localhost:8081
+  kafko consume -t orders --transform=mask.wasm`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if len(f.topics) == 0 {
 				return fmt.Errorf("at least one --topic is required")
@@ -74,6 +77,12 @@ func newConsumeCmd() *cobra.Command {
 			defer cancel()
 			ctx, watch, unwatch := watchConnections(ctx, cmd.ErrOrStderr())
 			defer unwatch()
+
+			module, err := f.transform.load(ctx, cmd)
+			if err != nil {
+				return err
+			}
+			defer module.Close()
 
 			clientOpts, err := clientOptions(cmd)
 			if err != nil {
@@ -136,7 +145,7 @@ func newConsumeCmd() *cobra.Command {
 				return err
 			}
 
-			err = consumeRecords(ctx, c, fmtter, cmd.OutOrStdout(), cmd.ErrOrStderr(), f.limit, offsets, stats)
+			err = consumeRecords(ctx, c, module, fmtter, cmd.OutOrStdout(), cmd.ErrOrStderr(), f.limit, offsets, stats)
 			if rejected := authRejection(ctx); rejected != nil {
 				return rejected
 			}
@@ -165,6 +174,7 @@ func newConsumeCmd() *cobra.Command {
 	pf.BoolVar(&f.avroKey, "avro-key", false, "decode the key as registry-framed Avro too (for -f avro)")
 	f.registry.register(cmd)
 	pf.StringVar(&f.registry.idType, "schema-id-type", "", "what schema IDs in Apicurio records number: content|global (default content)")
+	f.transform.register(cmd)
 	addStatsFlag(cmd, &f.stats)
 
 	return cmd
@@ -194,7 +204,7 @@ func (p recordPool) PutRecords(records []kgo.Record) {
 	}
 }
 
-func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatter, out, stderr io.Writer, limit int64, offsets *outputOffsets, stats *runStats) error {
+func consumeRecords(ctx context.Context, c *kgo.Client, module *transform.Module, formatter format.Formatter, out, stderr io.Writer, limit int64, offsets *outputOffsets, stats *runStats) error {
 	buf := bufio.NewWriterSize(out, 64<<10)
 	var w io.Writer = buf
 	if format.ShouldColorize(out) {
@@ -220,6 +230,24 @@ func consumeRecords(ctx context.Context, c *kgo.Client, formatter format.Formatt
 			fmt.Fprintf(stderr, "kafko: %v\n", err)
 		})
 		for r := range fetches.RecordsAll() {
+			if module != nil {
+				keep, err := module.Apply(r)
+				if err != nil {
+					stats.addError()
+					return errors.Join(err, buf.Flush())
+				}
+				if !keep {
+					// A dropped record is done, so its offset can be committed.
+					if offsets != nil {
+						offsets.record(r)
+					}
+					r.Recycle()
+					if ctx.Err() != nil {
+						break
+					}
+					continue
+				}
+			}
 			err := formatter.WriteRecord(w, r)
 			if err == nil && offsets != nil {
 				offsets.record(r)

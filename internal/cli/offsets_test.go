@@ -35,7 +35,7 @@ func consumeOne(ctx context.Context, t *testing.T, addrs []string, attempt, limi
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer
-	err = consumeRecords(ctx, c, f, io.Discard, &stderr, 1, offsets, nil)
+	err = consumeRecords(ctx, c, nil, f, io.Discard, &stderr, 1, offsets, nil)
 	return stderr.String(), err
 }
 
