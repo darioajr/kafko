@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/twmb/avro"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/sr"
 )
 
@@ -22,6 +23,7 @@ type RegistryOptions struct {
 	Username string
 	CAFile   string
 	TLSFIPS  bool
+	Logger   kgo.Logger // nil disables request logs
 }
 
 // Registry resolves Avro schemas and caches them by ID. It is not safe for
@@ -79,6 +81,11 @@ func NewRegistry(opts RegistryOptions) (*Registry, error) {
 		ropts = append(ropts, sr.BasicAuth(opts.Username, password))
 	} else if token != "" {
 		ropts = append(ropts, sr.BearerToken(token))
+	}
+	if opts.Logger != nil {
+		ropts = append(ropts, sr.LogLevel(int8(opts.Logger.Level())), sr.LogFn(func(level int8, msg string, keyvals ...any) {
+			opts.Logger.Log(kgo.LogLevel(level), "schema registry: "+msg, keyvals...)
+		}))
 	}
 	client, err := sr.NewClient(ropts...)
 	if err != nil {

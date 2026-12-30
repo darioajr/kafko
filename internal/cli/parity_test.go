@@ -116,7 +116,7 @@ func TestFailedOutputNeverCommits(t *testing.T) {
 		r, w := io.Pipe()
 		r.Close()
 		f, _ := format.New(format.Options{})
-		err = consumeRecords(ctx, c, f, w, io.Discard, 1, offsets)
+		err = consumeRecords(ctx, c, f, w, io.Discard, 1, offsets, nil)
 		c.CloseAllowingRebalance()
 		if !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatal(err)

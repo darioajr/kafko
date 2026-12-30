@@ -10,6 +10,7 @@ import (
 
 	"github.com/darioajr/kafko/internal/config"
 	"github.com/darioajr/kafko/internal/kafka"
+	"github.com/spf13/cobra"
 	"github.com/twmb/franz-go/pkg/kadm"
 )
 
@@ -76,8 +77,8 @@ func adminContext() (context.Context, context.CancelFunc) {
 }
 
 // newAdminClient builds a *kadm.Client and a closer for the underlying kgo client.
-func newAdminClient() (*kadm.Client, func(), error) {
-	clientOpts, err := resolveClientOptions()
+func newAdminClient(cmd *cobra.Command) (*kadm.Client, func(), error) {
+	clientOpts, err := clientOptions(cmd)
 	if err != nil {
 		return nil, nil, err
 	}

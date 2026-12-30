@@ -17,7 +17,7 @@ func newMetadataCmd() *cobra.Command {
 			ctx, cancel := adminContext()
 			defer cancel()
 
-			adm, closeFn, err := newAdminClient()
+			adm, closeFn, err := newAdminClient(cmd)
 			if err != nil {
 				return err
 			}
