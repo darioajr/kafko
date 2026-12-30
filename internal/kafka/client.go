@@ -32,8 +32,9 @@ type AuthOptions struct {
 	TLSCertFile       string
 	TLSKeyFile        string
 	TLSInsecure       bool
+	AWSProfile        string // shared AWS profile for AWS_MSK_IAM
 
-	SASLMechanism string // PLAIN, SCRAM, OAUTHBEARER or GSSAPI
+	SASLMechanism string // PLAIN, SCRAM, OAUTHBEARER, GSSAPI or AWS_MSK_IAM
 	SASLUsername  string
 	SASLPassword  string
 }
@@ -141,7 +142,12 @@ func buildSASL(a AuthOptions) (sasl.Mechanism, error) {
 	if a.SASLMechanism != "GSSAPI" && (a.KerberosService != "" || a.KerberosKeytab != "" || a.KerberosPrincipal != "") {
 		return nil, errors.New("kerberos settings require GSSAPI")
 	}
+	if a.SASLMechanism != mskIAM && a.AWSProfile != "" {
+		return nil, errors.New("AWS profile requires " + mskIAM)
+	}
 	switch a.SASLMechanism {
+	case mskIAM:
+		return buildMSKIAM(a)
 	case "OAUTHBEARER":
 		return buildOAuth(a)
 	case "GSSAPI":
@@ -164,6 +170,6 @@ func buildSASL(a AuthOptions) (sasl.Mechanism, error) {
 	case "SCRAM-SHA-512":
 		return scram.Auth{User: a.SASLUsername, Pass: password}.AsSha512Mechanism(), nil
 	default:
-		return nil, fmt.Errorf("unsupported SASL mechanism %q (use PLAIN|SCRAM-SHA-256|SCRAM-SHA-512|OAUTHBEARER|GSSAPI)", a.SASLMechanism)
+		return nil, fmt.Errorf("unsupported SASL mechanism %q (use PLAIN|SCRAM-SHA-256|SCRAM-SHA-512|OAUTHBEARER|GSSAPI|AWS_MSK_IAM)", a.SASLMechanism)
 	}
 }

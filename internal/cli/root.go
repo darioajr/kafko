@@ -34,6 +34,7 @@ type globalOptions struct {
 	SASLMechanism     string
 	SASLUsername      string
 	SASLPassword      string
+	AWSProfile        string
 	Timeout           int
 	Verbose           bool
 }
@@ -73,9 +74,10 @@ No JVM, no librdkafka — just a single static binary.`,
 	pf.StringVar(&globalOpts.KerberosService, "kerberos-service", "", "GSSAPI service name (default kafka)")
 	pf.StringVar(&globalOpts.KerberosKeytab, "kerberos-keytab", "", "Kerberos keytab path (enterprise)")
 	pf.StringVar(&globalOpts.KerberosPrincipal, "kerberos-principal", "", "client principal, for example app@EXAMPLE.COM")
-	pf.StringVar(&globalOpts.SASLMechanism, "sasl-mechanism", "", "SASL mechanism: PLAIN|SCRAM-SHA-256|SCRAM-SHA-512|OAUTHBEARER|GSSAPI")
+	pf.StringVar(&globalOpts.SASLMechanism, "sasl-mechanism", "", "SASL mechanism: PLAIN|SCRAM-SHA-256|SCRAM-SHA-512|OAUTHBEARER|GSSAPI|AWS_MSK_IAM")
 	pf.StringVar(&globalOpts.SASLUsername, "sasl-username", "", "SASL username or OIDC client ID")
 	pf.StringVar(&globalOpts.SASLPassword, "sasl-password", "", "legacy password option, prefer KAFKO_SASL_PASSWORD")
+	pf.StringVar(&globalOpts.AWSProfile, "aws-profile", "", "shared AWS profile for AWS_MSK_IAM (default: AWS_PROFILE)")
 	pf.IntVar(&globalOpts.Timeout, "timeout", 30, "command timeout in seconds (admin ops)")
 	pf.BoolVarP(&globalOpts.Verbose, "verbose", "v", false, "log client activity to stderr")
 

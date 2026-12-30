@@ -50,6 +50,7 @@ func resolveClientOptions() (kafka.ClientOptions, error) {
 			SASLMechanism: pickString(globalOpts.SASLMechanism, prof.SASLMechanism),
 			SASLUsername:  pickString(globalOpts.SASLUsername, prof.SASLUsername),
 			SASLPassword:  pickString(globalOpts.SASLPassword, prof.SASLPassword),
+			AWSProfile:    pickString(globalOpts.AWSProfile, prof.AWSProfile),
 		},
 	}, nil
 }

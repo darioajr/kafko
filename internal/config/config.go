@@ -45,6 +45,7 @@ type Profile struct {
 	SASLMechanism     string   `toml:"sasl_mechanism"`
 	SASLUsername      string   `toml:"sasl_username"`
 	SASLPassword      string   `toml:"sasl_password"`
+	AWSProfile        string   `toml:"aws_profile"`
 
 	SchemaRegistryURL      string `toml:"schema_registry_url"`
 	SchemaRegistryUsername string `toml:"schema_registry_username"`
