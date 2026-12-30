@@ -67,6 +67,7 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
+      - run: make notices-check
       - name: Cross-compile all release targets
         run: |
           set -euo pipefail
