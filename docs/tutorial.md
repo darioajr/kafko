@@ -83,7 +83,7 @@ The Go CLI already used asynchronous franz-go production in v0.5.0. It feeds per
 | Build with Go 1.26.12 | `make build` | `make enterprise` |
 | Executable | `bin/kafko` | `bin/kafko-enterprise` |
 | Image | `make docker` → `kafko:latest`, scratch with CA bundle | `make docker-ubi` → `kafko:ubi-local`, UBI 9 Minimal |
-| Authentication | TLS, mTLS, PLAIN, SCRAM, bearer token | Standard plus OIDC client credentials and GSSAPI |
+| Authentication | TLS, mTLS, PLAIN, SCRAM, bearer token, AWS MSK IAM | Standard plus OIDC client credentials and GSSAPI |
 | Cryptography | Toolchain default | `GOFIPS140=certified` by default |
 
 Both targets set `CGO_ENABLED=0`. Both images run as `65532:65532`. Mount secrets read-only with permissions for that UID. The `enterprise` build tag adds the OAuth HTTP client and pure Go Kerberos dependencies. The tag alone does not select a cryptographic module.
