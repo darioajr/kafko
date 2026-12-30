@@ -17,11 +17,15 @@ import (
 // resolveClientOptions merges global flags on top of the active profile.
 // Flags take precedence over profile values; profile values are the fallback.
 func resolveClientOptions() (kafka.ClientOptions, error) {
-	cfg, err := config.Load(globalOpts.ConfigDir)
+	return resolveOptions(*globalOpts)
+}
+
+func resolveOptions(flags globalOptions) (kafka.ClientOptions, error) {
+	cfg, err := config.Load(flags.ConfigDir)
 	if err != nil {
 		return kafka.ClientOptions{}, err
 	}
-	prof, err := cfg.Resolve(globalOpts.Profile)
+	prof, err := cfg.Resolve(flags.Profile)
 	if err != nil {
 		return kafka.ClientOptions{}, err
 	}
@@ -30,26 +34,26 @@ func resolveClientOptions() (kafka.ClientOptions, error) {
 		return kafka.ClientOptions{}, errors.New("tls_openssl requires a system OpenSSL backend unavailable in this build")
 	}
 	return kafka.ClientOptions{
-		Brokers:  pickStrings(globalOpts.Brokers, prof.Brokers),
+		Brokers:  pickStrings(flags.Brokers, prof.Brokers),
 		ClientID: prof.ClientID,
 		Auth: kafka.AuthOptions{
-			TLSFIPS:           globalOpts.TLSFIPS || prof.TLSFIPS,
-			OAuthTokenFile:    pickString(globalOpts.OAuthTokenFile, prof.OAuthTokenFile),
-			OAuthTokenURL:     pickString(globalOpts.OAuthTokenURL, prof.OAuthTokenURL),
-			OAuthScope:        pickString(globalOpts.OAuthScope, prof.OAuthScope),
-			OAuthCAFile:       pickString(globalOpts.OAuthCAFile, prof.OAuthCAFile),
-			KerberosService:   pickString(globalOpts.KerberosService, prof.KerberosService),
-			KerberosKeytab:    pickString(globalOpts.KerberosKeytab, prof.KerberosKeytab),
-			KerberosPrincipal: pickString(globalOpts.KerberosPrincipal, prof.KerberosPrincipal),
+			TLSFIPS:           flags.TLSFIPS || prof.TLSFIPS,
+			OAuthTokenFile:    pickString(flags.OAuthTokenFile, prof.OAuthTokenFile),
+			OAuthTokenURL:     pickString(flags.OAuthTokenURL, prof.OAuthTokenURL),
+			OAuthScope:        pickString(flags.OAuthScope, prof.OAuthScope),
+			OAuthCAFile:       pickString(flags.OAuthCAFile, prof.OAuthCAFile),
+			KerberosService:   pickString(flags.KerberosService, prof.KerberosService),
+			KerberosKeytab:    pickString(flags.KerberosKeytab, prof.KerberosKeytab),
+			KerberosPrincipal: pickString(flags.KerberosPrincipal, prof.KerberosPrincipal),
 
-			TLS:           globalOpts.TLS || prof.TLS,
-			TLSCAFile:     pickString(globalOpts.TLSCA, prof.TLSCAFile),
-			TLSCertFile:   pickString(globalOpts.TLSCert, prof.TLSCertFile),
-			TLSKeyFile:    pickString(globalOpts.TLSKey, prof.TLSKeyFile),
-			TLSInsecure:   globalOpts.TLSInsecure || prof.TLSInsecure,
-			SASLMechanism: pickString(globalOpts.SASLMechanism, prof.SASLMechanism),
-			SASLUsername:  pickString(globalOpts.SASLUsername, prof.SASLUsername),
-			SASLPassword:  pickString(globalOpts.SASLPassword, prof.SASLPassword),
+			TLS:           flags.TLS || prof.TLS,
+			TLSCAFile:     pickString(flags.TLSCA, prof.TLSCAFile),
+			TLSCertFile:   pickString(flags.TLSCert, prof.TLSCertFile),
+			TLSKeyFile:    pickString(flags.TLSKey, prof.TLSKeyFile),
+			TLSInsecure:   flags.TLSInsecure || prof.TLSInsecure,
+			SASLMechanism: pickString(flags.SASLMechanism, prof.SASLMechanism),
+			SASLUsername:  pickString(flags.SASLUsername, prof.SASLUsername),
+			SASLPassword:  pickString(flags.SASLPassword, prof.SASLPassword),
 		},
 	}, nil
 }
