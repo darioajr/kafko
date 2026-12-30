@@ -124,6 +124,10 @@ BROKERS     ?= 127.0.0.1:$(KAFKA_PORT)
 bench: build ## Compare the local build with kcat and kafko-rs (see bench/README.md)
 	BROKERS="$(BROKERS)" bench/bench.sh
 
+.PHONY: bench-matrix
+bench-matrix: build ## Benchmark value sizes, codecs and kinds of data (takes several minutes)
+	BROKERS="$(BROKERS)" bench/matrix.py
+
 .PHONY: kafka-up
 kafka-up: build engine ## Start a single-node KRaft broker on 127.0.0.1:$(KAFKA_PORT)
 	$(CONTAINER_ENGINE) run -d --rm --name kafko-go-dev-kafka -p 127.0.0.1:$(KAFKA_PORT):$(KAFKA_PORT) \

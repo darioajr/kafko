@@ -48,11 +48,91 @@ CONSUME_N=2000000 TOOLS="./bin/kafko kcat" OUT=bench/results/large make bench
 
 - **Metadata** includes process startup, connection and cluster discovery. `kcat -L` also lists topics and partitions, so the work differs on clusters with many topics.
 - **Consume** reads from the start of one preloaded topic and exits after exactly `CONSUME_N` records. All tools write values to `/dev/null`. This includes decoding and output costs. Interactive rendering and pretty JSON are separate workloads.
-- **Produce** reads the same file from stdin for every tool. Each line contains a zero-padded counter and repeated `x` bytes. All tools use `acks=all`, no keys and either no compression or LZ4. Clients choose their own batching and partition distribution. Go keeps idempotence enabled. The LZ4 input compresses well, so repeat with representative data before sizing a deployment.
+- **Produce** reads the same file from stdin for every tool. Each line contains a zero-padded counter and repeated `x` bytes. All tools use `acks=all`, no keys and either no compression or LZ4. Clients choose their own batching and partition distribution. Go keeps idempotence enabled. The LZ4 input compresses unusually well. See [payload sizes and compression](#payload-sizes-and-compression) for more realistic data.
 - **Resources** reports peak resident memory from one additional consume run and executable size plus discoverable non-system libraries, in MiB. The script uses `otool -L` on macOS and `ldd` on Linux. The latter excludes the C runtime. Only benchmark trusted local binaries.
 - **Java** includes container exec and JVM startup. The console clients connect from inside the broker container, avoiding host port forwarding. The host cannot measure the JVM's peak RSS this way.
 
 The timer includes startup and shutdown. A single broker with replication factor one does not measure multi-replica acknowledgement latency. On macOS the VM network path can dominate uncompressed throughput. Check the spread across runs before interpreting small differences.
+
+## Payload sizes and compression
+
+`make bench-matrix` times production for every combination of value size, codec and kind of data. It is separate from `make bench` because the full set takes several minutes: about seven on the machine below, with three tools. It needs Python 3.9 or later and Go, but not hyperfine.
+
+```sh
+make kafka-up
+make bench-matrix  # writes bench/results/matrix/matrix.md and matrix.csv
+SIZES="1024" CODECS="none zstd" DATA=json make bench-matrix  # a subset
+make kafka-down
+```
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SIZES` | `100 1024 10240 102400` | Value bytes, each at least 100 and a divisor of `INPUT_BYTES` |
+| `CODECS` | `none gzip snappy lz4 zstd` | Compression codecs |
+| `DATA` | `repeated json random` | Kinds of data |
+| `INPUT_BYTES` | `65536000` | Value bytes per run, the same for every size |
+| `RUNS` | `3` | Timed runs after one warm-up |
+| `TOOLS`, `BROKERS`, `PARTITIONS`, `OUT` | as for `make bench` | `OUT` defaults to `bench/results/matrix` |
+
+- **Data.** `repeated` is the input of `make bench`, a counter followed by `x` bytes. `json` holds compact order events with varied IDs, prices, stores and text. `random` cannot be compressed. A fixed seed makes every input identical between runs, and the report lists the SHA-256 of each.
+- **Timing.** Wall time includes process startup. Tools take turns within each round. MB/s is `INPUT_BYTES` in units of 10^6 bytes divided by the mean time.
+- **Size** is the space the topic uses on the broker, as a percentage of the value bytes. It includes record and batch overhead, so uncompressed small values exceed 100%. The broker keeps the producer's compression.
+- **Checks.** After the warm-up run the script reads the records back and compares every value with the input. At the end it checks the record count.
+
+Each client uses its own default compression level and batching, so the same codec does not mean the same work.
+
+### Results
+
+Measured on 2026-12-30 with an Apple M2 (8 cores, 24 GiB), macOS arm64 and one Kafka 4.3.1 broker in a Podman VM with 6 CPUs and 15 GiB. Go is commit `89f19fc` built with Go 1.26.12, Rust is kafko-rs v0.3.0 and kcat 1.7.0 uses librdkafka 2.16.0. Three timed runs after a warm-up, three partitions, replication factor one and `acks=all`.
+
+JSON values, 65.5 MB per run, mean ± standard deviation:
+
+| Value | Codec | Go ms | kcat ms | Rust ms | Go MB/s | kcat MB/s | Rust MB/s | Go size | kcat size | Rust size |
+|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 100 B | none | 543 ± 22 | 526 ± 25 | 596 ± 16 | 121 | 125 | 110 | 110.0% | 110.1% | 110.0% |
+| 100 B | gzip | 377 ± 13 | 1550 ± 7 | 1846 ± 85 | 174 | 42 | 36 | 23.1% | 20.9% | 20.8% |
+| 100 B | snappy | 302 ± 16 | 314 ± 21 | 240 ± 6 | 217 | 208 | 273 | 36.5% | 35.8% | 36.5% |
+| 100 B | lz4 | 270 ± 16 | 287 ± 30 | 645 ± 18 | 242 | 228 | 102 | 34.2% | 39.5% | 30.1% |
+| 100 B | zstd | 316 ± 11 | 340 ± 10 | 320 ± 11 | 207 | 193 | 204 | 24.8% | 24.8% | 24.8% |
+| 1 KiB | none | 474 ± 7 | 532 ± 55 | 605 ± 115 | 138 | 123 | 108 | 101.0% | 101.0% | 101.0% |
+| 1 KiB | gzip | 353 ± 19 | 1138 ± 113 | 1220 ± 128 | 186 | 58 | 54 | 20.5% | 19.0% | 18.9% |
+| 1 KiB | snappy | 244 ± 44 | 271 ± 51 | 195 ± 11 | 269 | 242 | 336 | 33.3% | 32.7% | 33.7% |
+| 1 KiB | lz4 | 193 ± 6 | 210 ± 10 | 433 ± 7 | 339 | 311 | 151 | 31.2% | 33.0% | 27.0% |
+| 1 KiB | zstd | 233 ± 6 | 261 ± 9 | 205 ± 36 | 281 | 251 | 319 | 20.4% | 20.2% | 20.2% |
+| 10 KiB | none | 476 ± 18 | 497 ± 33 | 508 ± 32 | 138 | 132 | 129 | 100.1% | 100.1% | 100.1% |
+| 10 KiB | gzip | 313 ± 10 | 879 ± 40 | 1365 ± 275 | 209 | 75 | 48 | 19.1% | 17.6% | 17.6% |
+| 10 KiB | snappy | 224 ± 5 | 228 ± 34 | 234 ± 45 | 292 | 288 | 280 | 31.7% | 31.2% | 32.1% |
+| 10 KiB | lz4 | 195 ± 20 | 186 ± 18 | 408 ± 6 | 336 | 352 | 160 | 29.9% | 31.4% | 25.9% |
+| 10 KiB | zstd | 229 ± 8 | 202 ± 28 | 184 ± 16 | 286 | 324 | 356 | 18.9% | 18.7% | 18.7% |
+| 100 KiB | none | 462 ± 8 | 455 ± 14 | 529 ± 32 | 142 | 144 | 124 | 100.0% | 100.0% | 100.0% |
+| 100 KiB | gzip | 330 ± 7 | 901 ± 29 | 1017 ± 8 | 198 | 73 | 64 | 18.8% | 17.3% | 17.3% |
+| 100 KiB | snappy | 227 ± 23 | 196 ± 16 | 200 ± 12 | 289 | 334 | 327 | 31.5% | 30.8% | 31.6% |
+| 100 KiB | lz4 | 178 ± 11 | 196 ± 33 | 426 ± 18 | 367 | 335 | 154 | 29.7% | 31.1% | 25.6% |
+| 100 KiB | zstd | 235 ± 3 | 186 ± 12 | 179 ± 7 | 279 | 352 | 366 | 18.6% | 18.5% | 18.5% |
+
+Other data with 1 KiB values:
+
+| Data | Codec | Go | kcat | Rust |
+|---|---|--:|--:|--:|
+| repeated | none | 116 MB/s, 101.0% | 120 MB/s, 101.0% | 123 MB/s, 101.0% |
+| repeated | gzip | 677 MB/s, 1.2% | 202 MB/s, 0.9% | 504 MB/s, 0.9% |
+| repeated | snappy | 1040 MB/s, 6.3% | 670 MB/s, 5.3% | 1104 MB/s, 5.5% |
+| repeated | lz4 | 1461 MB/s, 1.1% | 702 MB/s, 1.3% | 683 MB/s, 1.2% |
+| repeated | zstd | 1321 MB/s, 0.5% | 687 MB/s, 0.4% | 1292 MB/s, 0.4% |
+| random | none | 125 MB/s, 101.0% | 100 MB/s, 101.0% | 113 MB/s, 101.0% |
+| random | gzip | 132 MB/s, 101.0% | 38 MB/s, 100.7% | 46 MB/s, 100.6% |
+| random | snappy | 129 MB/s, 101.0% | 120 MB/s, 101.0% | 132 MB/s, 101.0% |
+| random | lz4 | 130 MB/s, 101.0% | 119 MB/s, 101.0% | 77 MB/s, 101.0% |
+| random | zstd | 120 MB/s, 101.0% | 94 MB/s, 101.0% | 118 MB/s, 101.0% |
+
+[All 180 measurements](matrix-89f19fc.csv) include the individual timings.
+
+- Without compression every result is between 82 and 144 MB/s. The spread between runs is often as large as the difference between clients, and the network path into the VM probably sets the limit.
+- For JSON, every codec used by Go beats sending uncompressed data. From 1 KiB up, zstd takes less time than gzip in every client and its output is at most 1.3 percentage points larger.
+- Go's gzip is 2.7 to 4.9 times as fast as the other two on JSON but its output is about 8 to 11% larger.
+- Go's zstd is slower than both others for 100 KiB JSON values. At 10 KiB the difference is close to the spread. Rust's LZ4 is slower than the others on JSON but its output is smaller.
+- Random data gains nothing from compression. With 100-byte random values, gzip and zstd make Go slower.
+- The standard deviation is about 5% of the mean for half of the measurements and reaches 50% in one kcat cell. Do not read much into small differences.
 
 ## Extended comparison with kafko-rs v0.3.0
 

@@ -37,3 +37,6 @@ go.work.sum
 
 # Local Kafka benchmarks
 /bench/results/
+
+# Java build output, for example from an IDE
+/tests/apicurio/target/
