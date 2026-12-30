@@ -46,6 +46,7 @@ archives:
     files:
       - README.md
       - LICENSE
+      - THIRD_PARTY_NOTICES
 
 nfpms:
   - id: kafko
@@ -67,6 +68,8 @@ nfpms:
     contents:
       - src: ./LICENSE
         dst: /usr/share/doc/kafko/LICENSE
+      - src: ./THIRD_PARTY_NOTICES
+        dst: /usr/share/doc/kafko/THIRD_PARTY_NOTICES
       - src: ./README.md
         dst: /usr/share/doc/kafko/README.md
     rpm:
@@ -96,6 +99,7 @@ brews:
       system "#{bin}/kafko", "version"
     install: |
       bin.install "kafko"
+      prefix.install "THIRD_PARTY_NOTICES"
 
 checksum:
   name_template: "checksums.txt"
@@ -130,6 +134,9 @@ changelog:
 dockers_v2:
   - id: kafko
     dockerfile: Dockerfile
+    extra_files:
+      - LICENSE
+      - THIRD_PARTY_NOTICES
     ids: [kafko]
     images:
       - ghcr.io/darioajr/kafko
