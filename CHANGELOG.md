@@ -2,6 +2,223 @@
 
 All notable changes to kafko will be documented in this file.
 
+## [0.6.0] - 2026-12-30
+
+### 🏗️ Build
+
+- Require Go 1.26.12 for standard library security fixes
+([067a2f4](https://github.com/darioajr/kafko/commit/067a2f42daec678da6737b8a7ca1666bc67c832a))
+- Ship third-party license notices with every release
+Generate THIRD_PARTY_NOTICES from the packages linked into the standard
+    and enterprise builds, and include it in archives, Linux packages, the
+    Homebrew formula and both container images. CI fails when the file does
+    not match the current dependencies.
+([aa10bae](https://github.com/darioajr/kafko/commit/aa10bae824574859c9e01f5b428d4d68dd43b5d1))
+- Upgrade golang.org/x/net to v0.65.0
+This clears CVE-2026-97044 and CVE-2026-97047 from dependency scanners.
+    kafko does not link the affected packages. The other golang.org/x modules
+    move with it.
+([8ebcf78](https://github.com/darioajr/kafko/commit/8ebcf787e90e9366c1c956525a26cb4856b7ecfc))
+
+### 🐛 Bug Fixes
+
+- **consume:** Read only the partition given with -p
+Without --offset the partition was ignored and every partition was read. Apply
+    it to all topics, and reject --offset without --partition as well as
+    --partition with --group instead of ignoring one of them.
+([cd43dc8](https://github.com/darioajr/kafko/commit/cd43dc86b28403325b19a43a0ea9c50944762715))
+- **produce:** Drain submitted records on interrupt and check Java partition routing
+([87ff7cc](https://github.com/darioajr/kafko/commit/87ff7cca84b2057b9eddfef0334c967f4a8b5dc7))
+- Stop on rejected credentials and report connection failures
+produce and consume retried forever without a message when they could not
+    connect or authenticate. They now stop when the broker rejects the
+    credentials before any connection has succeeded, and print a message to
+    stderr for other connection failures.
+
+    Add --delivery-timeout to limit how long produce retries a record. The
+    default still retries without limit.
+([78d2d9c](https://github.com/darioajr/kafko/commit/78d2d9c0c3480418e81336942374e06b779362ad))
+- Stop connection reports after a command ends
+Closing a client does not wait for its connection attempts, so a late
+    failure could still be written to stderr after the command returned. The
+    race detector caught this in TestCLI_AvroFlagValidation.
+([15f5ff9](https://github.com/darioajr/kafko/commit/15f5ff994c43d3545c58e0f5a30216cd45b59be2))
+- Ignore the SASL password with AWS MSK IAM
+KAFKO_SASL_PASSWORD applies to both clusters of a tap, so copying between
+    a SCRAM cluster and an IAM cluster failed.
+([bac4101](https://github.com/darioajr/kafko/commit/bac4101c6abb0121040a01142800df4c798c5b79))
+- Keep consuming when the group coordinator is lost
+Retry temporary commit failures for about a minute instead of giving up after
+    one ten-second attempt, and continue after a group session that ended because
+    of a coordinator failover. Permanent errors still fail at once and a signal
+    still stops the command promptly.
+([9023e6b](https://github.com/darioajr/kafko/commit/9023e6b26e1aa8b9636ef966222162da15cf3784))
+
+### 📚 Documentation
+
+- Update CHANGELOG.md for v0.5.0
+([a2f2901](https://github.com/darioajr/kafko/commit/a2f2901087d5290183315bfc276972213920bbe1))
+- Update docs
+([34ee3f9](https://github.com/darioajr/kafko/commit/34ee3f9105d1f00de1db93d801fb50b53661af20))
+- State that MSK IAM is untested on a real cluster
+([e6d0e0e](https://github.com/darioajr/kafko/commit/e6d0e0e0b43c3ec452d04eb1bd4e112507395f1b))
+
+### 📝 Other
+
+- Merge pull request #14 from darioajr/docs/third-party-notices
+
+build: ship third-party license notices with every release
+([f59fdd4](https://github.com/darioajr/kafko/commit/f59fdd46614f69ec6b03b00d1a0d611c194e5e5b))
+- Merge pull request #13 from darioajr/feat/avro-schema-registry
+
+feat: consume and produce Avro through a Schema Registry
+([082794a](https://github.com/darioajr/kafko/commit/082794afffb6da538d5638695227fd6d31690c06))
+- Merge remote-tracking branch 'origin/main' into build/upgrade-x-net
+([21b62f3](https://github.com/darioajr/kafko/commit/21b62f377b14985f6ba16d1bfc024abea22c2017))
+- Merge pull request #15 from darioajr/build/upgrade-x-net
+
+build: upgrade golang.org/x/net to v0.65.0
+([4eb0eb4](https://github.com/darioajr/kafko/commit/4eb0eb40cf3c947f61b7b5bb4036454952ea825a))
+- Merge pull request #16 from darioajr/feat/verbose-diagnostics
+
+feat: make --verbose log client activity and add --stats
+([9fcfdad](https://github.com/darioajr/kafko/commit/9fcfdad65c0ad585052be43278a9636311126903))
+- Merge pull request #18 from darioajr/fix/connection-failures
+
+fix: stop on rejected credentials and report connection failures
+([250fd3f](https://github.com/darioajr/kafko/commit/250fd3f83c4f56b018e456c92b31aff30ad9b9e0))
+- Merge pull request #19 from darioajr/feat/admin-offsets-config
+
+feat: reset group offsets and manage topic settings
+([409012f](https://github.com/darioajr/kafko/commit/409012f37433faccf47d267cf06fd011b94534c1))
+- Merge pull request #20 from darioajr/feat/tap
+
+feat: add kafko tap to copy topics between clusters
+([eff5e1c](https://github.com/darioajr/kafko/commit/eff5e1ce8685c8d6b7a12e4d6a305e074c4b11a0))
+- Merge branch 'main' into feat/msk-iam
+([0ba22ad](https://github.com/darioajr/kafko/commit/0ba22addc760d8cfdf0ce138da90bd2839b9fd15))
+- Merge pull request #21 from darioajr/feat/msk-iam
+
+feat: support AWS MSK IAM authentication
+([94563bc](https://github.com/darioajr/kafko/commit/94563bce72dd7c287e72284118a45786f419c5a4))
+- Merge branch 'main' into feat/registry-formats
+([cd8a457](https://github.com/darioajr/kafko/commit/cd8a457b9e2261b9dbd23dd22ec7c4fb5dbbed10))
+- Merge pull request #22 from darioajr/feat/registry-formats
+
+feat: decode registry-framed Protobuf and JSON Schema records
+([9d8f2fa](https://github.com/darioajr/kafko/commit/9d8f2fa870f75dedc8ae930d61db4cd836720782))
+- Merge pull request #23 from darioajr/feat/apicurio
+
+feat: decode Avro records from Apicurio Registry
+([89f19fc](https://github.com/darioajr/kafko/commit/89f19fc7993f540ced434721b3d856c5a031eb80))
+- Cover payload sizes, codecs and kinds of data
+Add an optional make bench-matrix with values from 100 B to 100 KiB, five
+    codecs, and repeated, JSON and incompressible data. The input volume is
+    constant and identical between runs. Report MB/s and the size on the
+    broker as well as elapsed time.
+([2ab8599](https://github.com/darioajr/kafko/commit/2ab8599d75e4fa2e4448752c83f9c88fc8f0de37))
+- Merge pull request #24 from darioajr/bench/payload-compression
+
+bench: cover payload sizes, codecs and kinds of data
+([5c0091b](https://github.com/darioajr/kafko/commit/5c0091bfe67506532635c4348cd069c734fc94fb))
+- Add three brokers and sustained load during a restart
+Start three local KRaft brokers with min.insync.replicas=2, run the client
+    comparison with replication factor three, and measure latency and delivery
+    while the broker that coordinates the consumer group stops or is killed.
+    Document the results and the limits of running every broker on one machine.
+([e614810](https://github.com/darioajr/kafko/commit/e61481017acecc84059707e05816d95540f297d4))
+- Merge pull request #26 from darioajr/bench/cluster
+
+bench: add three brokers and sustained load during a restart
+([ae8115c](https://github.com/darioajr/kafko/commit/ae8115c99de1c1673ff05582f9846bf557b0e07b))
+- Merge pull request #27 from darioajr/fix/commit-retry
+
+fix: keep consuming when the group coordinator is lost
+([d90771c](https://github.com/darioajr/kafko/commit/d90771c8b1661286b50843aa3ff773aae07729d5))
+- Merge pull request #28 from darioajr/feat/wasm
+
+feat: transform records with WebAssembly modules
+([87368ab](https://github.com/darioajr/kafko/commit/87368ab5150462b3ded83da4c8003d54fedf348e))
+- Merge pull request #29 from darioajr/docs/msk-iam-untested
+
+docs: state that MSK IAM is untested on a real cluster
+([60344f3](https://github.com/darioajr/kafko/commit/60344f36a0afbd2dad9d9bf772a138a999616289))
+- Merge pull request #30 from darioajr/fix/consume-partition
+
+fix(consume): read only the partition given with -p
+([6b34689](https://github.com/darioajr/kafko/commit/6b34689b99fed829f4079d40c2d02a86ed67313e))
+
+### 🚀 Features
+
+- **auth:** Add OAuth bearer tokens, OIDC, Kerberos and verified Go FIPS mode
+([766c8c6](https://github.com/darioajr/kafko/commit/766c8c650122cf83beaba1f6b97fb79e50ca8cd5))
+- Preserve headers and timestamps and checkpoint flushed Kafka records
+Show group offsets and lag, protect partial batches across rebalances and keep commits opt-in.
+([b193166](https://github.com/darioajr/kafko/commit/b1931665a8febd4bc03b2b4964676d6ffcb2ffd7))
+- Consume and produce Avro through a Schema Registry
+Add -f avro to consume and produce, using the Confluent wire format and
+    any Confluent-compatible registry. Schemas are cached by ID and may use
+    references. Producing uses a registered schema and never registers one.
+
+    Registry credentials come from the environment and require HTTPS outside
+    the local machine. Broker certificates are never sent to the registry.
+
+    Also correct the README roadmap, which listed kafko tap as done.
+([b30f914](https://github.com/darioajr/kafko/commit/b30f914ff2c884e4dda9f9beaa614474713e2c4e))
+- Make --verbose log client activity and add --stats
+--verbose was accepted by every command but never read. It now logs
+    connections, authentication, retries, rebalances and registry requests to
+    stderr. The TUI requires stderr to be redirected.
+
+    consume and produce accept --stats text|json to print a summary to stderr
+    at exit, including after an error or a signal.
+([a3cea1c](https://github.com/darioajr/kafko/commit/a3cea1c63a7d730757ef2fea135076ebce083278))
+- Reset group offsets and manage topic settings
+Add groups reset-offsets and groups delete, topics config to show and
+    change settings, and topics set-partitions to add partitions.
+
+    reset-offsets refuses active groups. It and set-partitions only show the
+    planned change unless --execute is given.
+([fb33e7a](https://github.com/darioajr/kafko/commit/fb33e7adbb4bc663af3e3ce0f653c4be8362d72f))
+- Add kafko tap to copy topics between clusters
+Copy topics continuously from one profile to another. Keys, values,
+    headers, timestamps and partition order are preserved. Source offsets are
+    committed only after the destination acknowledges every record of a batch,
+    so a restart repeats records at most and never skips them.
+([6092546](https://github.com/darioajr/kafko/commit/60925467dad0c5e9fd4e950b8a486f95f39c0d26))
+- Decode registry-framed Protobuf and JSON Schema records
+Resolve Protobuf schemas, message indexes and imports from the registry
+    when --proto-file is not set. Remove the registry header from JSON
+    Schema keys and values. Accept schema IDs and GUIDs in record headers
+    for Avro and Protobuf.
+([635ebed](https://github.com/darioajr/kafko/commit/635ebed14989b2cc81837fe3feb27a0d651bb271))
+- Support AWS MSK IAM authentication
+Add --sasl-mechanism AWS_MSK_IAM with credentials from the default AWS
+    chain, and --aws-profile to choose a shared profile. Verified TLS is
+    required. Temporary credentials are renewed for new SASL sessions.
+([33cb93e](https://github.com/darioajr/kafko/commit/33cb93eb890dfb505f8208f865a8ab09928445f3))
+- Decode Avro records from Apicurio Registry
+Support Apicurio's own API, 8-byte schema IDs and IDs in record headers.
+    Content and global IDs are different numbers, so --schema-id-type says
+    which one a record carries when the record itself does not.
+
+    Add an integration test with the Apicurio 2 and 3 Java serializers.
+([63c9f33](https://github.com/darioajr/kafko/commit/63c9f3388e0e2bc336ac087dc68ec309bc5ccb70))
+- Transform records with WebAssembly modules
+Add --transform to consume and tap. A module can change the key, value and
+    headers of each record or drop it, through a small versioned interface. It
+    runs in wazero without file, network or environment access and with memory
+    and time limits. A failing module stops the command before the offset of the
+    record is committed. Include an example module in Go.
+([8c4a233](https://github.com/darioajr/kafko/commit/8c4a2333b5326e842b533791be76b24c794021fa))
+
+### 🧪 Tests
+
+- Build UBI and validate Kafka interoperability, Kerberos and extended benchmarks
+([39d49d2](https://github.com/darioajr/kafko/commit/39d49d2c8e48cfd19fc51cba9d4fd527a50a0564))
+- Verify binary headers and broker rejection of consumer checkpoints
+([74b4786](https://github.com/darioajr/kafko/commit/74b47864504752e41ec73a68c11bef8851170c25))
+
 ## [0.5.0] - 2026-12-26
 
 ### 📚 Documentation
