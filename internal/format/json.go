@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -34,10 +35,27 @@ func (f *jsonFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 		Key:       keyAsJSON(r.Key),
 		Value:     valueAsJSON(r.Value),
 	}
+	if key, ok := jsonSchemaPayload(r.Key); ok {
+		rec.Key = json.RawMessage(key)
+	}
+	if value, ok := jsonSchemaPayload(r.Value); ok {
+		rec.Value = json.RawMessage(value)
+	}
 	if f.opts.Headers {
 		rec.setHeaders(r.Headers)
 	}
 	return writeJSON(w, rec, f.opts.Pretty)
+}
+
+// jsonSchemaPayload removes the 5-byte registry header from a JSON Schema
+// value. The header starts with a zero byte, which never starts valid JSON, so
+// no registry lookup is needed. Bare numbers are left alone, because a short
+// Avro or Protobuf payload can look like one.
+func jsonSchemaPayload(b []byte) ([]byte, bool) {
+	if len(b) < 6 || b[0] != 0 || !strings.ContainsRune(`{["tfn`, rune(b[5])) || !json.Valid(b[5:]) {
+		return nil, false
+	}
+	return b[5:], true
 }
 
 // keyAsJSON returns nil for an empty key so that omitempty drops it.

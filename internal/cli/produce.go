@@ -169,7 +169,7 @@ func avroEncoder(ctx context.Context, cmd *cobra.Command, f *produceFlags) (func
 	id := f.schemaID
 	var schema *avro.Schema
 	if id > 0 {
-		schema, err = registry.AvroByID(ctx, id)
+		schema, err = registry.Avro(ctx, kafka.SchemaRef{ID: id})
 	} else {
 		subject := f.schemaSubject
 		if subject == "" {

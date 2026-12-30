@@ -29,7 +29,7 @@ type protoFormatter struct {
 
 func newProtoFormatter(opts Options) (Formatter, error) {
 	if opts.ProtoFile == "" {
-		return nil, errors.New("--proto-file is required for -f proto")
+		return nil, errors.New("-f proto requires --schema-registry, or --proto-file with --proto-message")
 	}
 	if opts.ProtoMessage == "" {
 		return nil, errors.New("--proto-message is required for -f proto (e.g. com.example.Order)")
@@ -85,16 +85,20 @@ func (f *protoFormatter) WriteRecord(w io.Writer, r *kgo.Record) error {
 	if err != nil {
 		return err
 	}
+	return writeProto(w, r, f.opts, value)
+}
+
+func writeProto(w io.Writer, r *kgo.Record, opts Options, value json.RawMessage) error {
 	rec := jsonRecord{
 		Topic:     r.Topic,
 		Partition: r.Partition,
 		Offset:    r.Offset,
 		Timestamp: r.Timestamp.UnixMilli(),
 		Key:       keyAsJSON(r.Key),
-		Value:     json.RawMessage(value),
+		Value:     value,
 	}
-	if f.opts.Headers {
+	if opts.Headers {
 		rec.setHeaders(r.Headers)
 	}
-	return writeJSON(w, rec, f.opts.Pretty)
+	return writeJSON(w, rec, opts.Pretty)
 }

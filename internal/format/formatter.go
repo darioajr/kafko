@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/darioajr/kafko/internal/kafka"
 	"github.com/twmb/avro"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // Options selects an output format and tunes how each record is rendered.
@@ -22,10 +24,12 @@ type Options struct {
 	// Proto-specific options.
 	ProtoFile    string // path to a FileDescriptorSet (.desc / .pb)
 	ProtoMessage string // fully-qualified message name
+	// ProtoSchema resolves a registry schema. It is used without ProtoFile.
+	ProtoSchema func(kafka.SchemaRef) (protoreflect.FileDescriptor, error)
 
 	// Avro-specific options.
-	AvroSchema func(id int) (*avro.Schema, error) // resolves a registry schema ID
-	AvroKey    bool                               // also decode the key
+	AvroSchema func(kafka.SchemaRef) (*avro.Schema, error) // resolves a registry schema
+	AvroKey    bool                                        // also decode the key
 }
 
 // Formatter writes a single Kafka record in the chosen output shape.
@@ -35,8 +39,9 @@ type Formatter interface {
 }
 
 // New returns the Formatter that matches opts.Format. It returns an error
-// for unknown formats, for "proto" when the descriptor file or message name is
-// missing or invalid, and for "avro" without a schema resolver.
+// for unknown formats, for "proto" without a schema resolver when the descriptor
+// file or message name is missing or invalid, and for "avro" without a schema
+// resolver.
 func New(opts Options) (Formatter, error) {
 	if opts.KeySeparator == "" {
 		opts.KeySeparator = "\t"
@@ -53,6 +58,9 @@ func New(opts Options) (Formatter, error) {
 	case "msgpack":
 		return &msgpackFormatter{opts: opts}, nil
 	case "proto":
+		if opts.ProtoFile == "" && opts.ProtoSchema != nil {
+			return newRegistryProtoFormatter(opts)
+		}
 		return newProtoFormatter(opts)
 	case "avro":
 		return newAvroFormatter(opts)

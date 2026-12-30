@@ -84,7 +84,7 @@ func TestRegistry_References(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := reg.AvroByID(context.Background(), 1)
+	s, err := reg.Avro(context.Background(), SchemaRef{ID: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestRegistry_References(t *testing.T) {
 	if got, err := s.EncodeJSON(v); err != nil || string(got) != `{"a":{"m":{"cents":1}},"b":{"m":{"cents":2}}}` {
 		t.Fatalf("got %s, %v", got, err)
 	}
-	if _, err := reg.AvroByID(context.Background(), 2); err != nil {
+	if _, err := reg.Avro(context.Background(), SchemaRef{ID: 2}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -120,7 +120,7 @@ func TestRegistry_TLSAndCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = reg.AvroByID(context.Background(), 1)
+		_, err = reg.Avro(context.Background(), SchemaRef{ID: 1})
 		return err
 	}
 	if err := fetch(RegistryOptions{}); err == nil {
@@ -152,7 +152,7 @@ func TestRegistry_DoesNotFollowRedirects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reg.AvroByID(context.Background(), 1); err == nil || !strings.Contains(err.Error(), "HTTP 302") || followed {
+	if _, err := reg.Avro(context.Background(), SchemaRef{ID: 1}); err == nil || !strings.Contains(err.Error(), "HTTP 302") || followed {
 		t.Fatalf("got %v, followed=%v", err, followed)
 	}
 }

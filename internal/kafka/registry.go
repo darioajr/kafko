@@ -13,6 +13,7 @@ import (
 	"github.com/twmb/avro"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/sr"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // RegistryOptions configures access to a Confluent-compatible Schema Registry.
@@ -26,17 +27,31 @@ type RegistryOptions struct {
 	Logger   kgo.Logger // nil disables request logs
 }
 
-// Registry resolves Avro schemas and caches them by ID. It is not safe for
-// concurrent use.
+// Registry resolves Avro and Protobuf schemas and caches them. It is not safe
+// for concurrent use.
 type Registry struct {
 	client *sr.Client
-	byID   map[int]*avro.Schema
+	avro   map[SchemaRef]*avro.Schema
+	proto  map[SchemaRef]protoreflect.FileDescriptor
+}
+
+// SchemaRef identifies a registered schema by GUID, or by ID when GUID is empty.
+type SchemaRef struct {
+	ID   int
+	GUID string
+}
+
+func (r SchemaRef) String() string {
+	if r.GUID != "" {
+		return "schema GUID " + r.GUID
+	}
+	return fmt.Sprintf("schema ID %d", r.ID)
 }
 
 // NewRegistry validates opts without contacting the registry.
 func NewRegistry(opts RegistryOptions) (*Registry, error) {
 	if opts.URL == "" {
-		return nil, errors.New("avro requires --schema-registry or schema_registry_url in the profile")
+		return nil, errors.New("this format requires --schema-registry or schema_registry_url in the profile")
 	}
 	u, err := url.Parse(opts.URL)
 	// Do not echo the URL: it may contain a password.
@@ -91,7 +106,11 @@ func NewRegistry(opts RegistryOptions) (*Registry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("schema registry: %w", err)
 	}
-	return &Registry{client: client, byID: make(map[int]*avro.Schema)}, nil
+	return &Registry{
+		client: client,
+		avro:   make(map[SchemaRef]*avro.Schema),
+		proto:  make(map[SchemaRef]protoreflect.FileDescriptor),
+	}, nil
 }
 
 func isLoopback(host string) bool {
@@ -99,16 +118,32 @@ func isLoopback(host string) bool {
 	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
-// AvroByID returns the schema registered under id.
-func (r *Registry) AvroByID(ctx context.Context, id int) (*avro.Schema, error) {
-	if s, ok := r.byID[id]; ok {
+func (r *Registry) fetch(ctx context.Context, ref SchemaRef) (sr.Schema, error) {
+	var s sr.Schema
+	var err error
+	if ref.GUID != "" {
+		var found sr.SubjectSchema
+		found, err = r.client.SchemaByGUID(ctx, ref.GUID)
+		s = found.Schema
+	} else {
+		s, err = r.client.SchemaByID(ctx, ref.ID)
+	}
+	if err != nil {
+		return s, registryError(ref.String(), err)
+	}
+	return s, nil
+}
+
+// Avro returns the Avro schema registered under ref.
+func (r *Registry) Avro(ctx context.Context, ref SchemaRef) (*avro.Schema, error) {
+	if s, ok := r.avro[ref]; ok {
 		return s, nil
 	}
-	registered, err := r.client.SchemaByID(ctx, id)
+	registered, err := r.fetch(ctx, ref)
 	if err != nil {
-		return nil, registryError(fmt.Sprintf("schema ID %d", id), err)
+		return nil, err
 	}
-	return r.parse(ctx, id, registered)
+	return r.parse(ctx, ref, registered)
 }
 
 // LatestAvro returns the ID and schema of the newest version of subject.
@@ -117,19 +152,19 @@ func (r *Registry) LatestAvro(ctx context.Context, subject string) (int, *avro.S
 	if err != nil {
 		return 0, nil, registryError(fmt.Sprintf("subject %q", subject), err)
 	}
-	s, err := r.parse(ctx, latest.ID, latest.Schema)
+	s, err := r.parse(ctx, SchemaRef{ID: latest.ID}, latest.Schema)
 	return latest.ID, s, err
 }
 
-func (r *Registry) parse(ctx context.Context, id int, registered sr.Schema) (*avro.Schema, error) {
+func (r *Registry) parse(ctx context.Context, ref SchemaRef, registered sr.Schema) (*avro.Schema, error) {
 	// Names are unique within one schema and its references, but not across
 	// the registry, so every top-level schema needs its own cache.
 	var names avro.SchemaCache
 	s, err := r.parseWithReferences(ctx, &names, make(map[string]bool), registered)
 	if err != nil {
-		return nil, fmt.Errorf("schema ID %d: %w", id, err)
+		return nil, fmt.Errorf("%s: %w", ref, err)
 	}
-	r.byID[id] = s
+	r.avro[ref] = s
 	return s, nil
 }
 

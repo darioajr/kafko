@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/twmb/avro"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 type consumeFlags struct {
@@ -49,7 +50,8 @@ func newConsumeCmd() *cobra.Command {
   kafko consume -t binary -f hex
   kafko consume -t events -f msgpack --pretty
   kafko consume -t orders -f proto --proto-file=order.desc --proto-message=Order
-  kafko consume -t orders -f avro --schema-registry=http://localhost:8081`,
+  kafko consume -t orders -f avro --schema-registry=http://localhost:8081
+  kafko consume -t orders -f proto --schema-registry=http://localhost:8081`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if len(f.topics) == 0 {
 				return fmt.Errorf("at least one --topic is required")
@@ -60,6 +62,9 @@ func newConsumeCmd() *cobra.Command {
 			}
 			if f.avroKey && f.format != "avro" {
 				return fmt.Errorf("--avro-key requires --format avro")
+			}
+			if f.format == "proto" && f.protoFile == "" && f.protoMessage != "" {
+				return fmt.Errorf("--proto-message requires --proto-file, with a registry the record selects the message")
 			}
 			stats, err := newRunStats("consume", f.stats)
 			if err != nil {
@@ -110,13 +115,19 @@ func newConsumeCmd() *cobra.Command {
 				ProtoMessage: f.protoMessage,
 				AvroKey:      f.avroKey,
 			}
-			if f.format == "avro" {
+			if f.format == "avro" || (f.format == "proto" && f.protoFile == "") {
 				registry, err := f.registry.open(cmd)
 				if err != nil {
+					if f.format == "proto" {
+						return fmt.Errorf("-f proto without --proto-file: %w", err)
+					}
 					return err
 				}
-				fmtOpts.AvroSchema = func(id int) (*avro.Schema, error) {
-					return registry.AvroByID(ctx, id)
+				fmtOpts.AvroSchema = func(ref kafka.SchemaRef) (*avro.Schema, error) {
+					return registry.Avro(ctx, ref)
+				}
+				fmtOpts.ProtoSchema = func(ref kafka.SchemaRef) (protoreflect.FileDescriptor, error) {
+					return registry.Proto(ctx, ref)
 				}
 			}
 			fmtter, err := format.New(fmtOpts)
@@ -148,8 +159,8 @@ func newConsumeCmd() *cobra.Command {
 	pf.BoolVarP(&f.headers, "headers", "H", false, "include record headers")
 	pf.BoolVarP(&f.metadata, "metadata", "M", false, "prefix each line with topic/partition@offset")
 	pf.Int64VarP(&f.limit, "limit", "n", 0, "stop after N messages (0 = unlimited)")
-	pf.StringVar(&f.protoFile, "proto-file", "", "path to a .proto descriptor set (for -f proto)")
-	pf.StringVar(&f.protoMessage, "proto-message", "", "fully-qualified protobuf message name (for -f proto)")
+	pf.StringVar(&f.protoFile, "proto-file", "", "descriptor set to use instead of a registry (for -f proto)")
+	pf.StringVar(&f.protoMessage, "proto-message", "", "fully-qualified protobuf message name (with --proto-file)")
 	pf.BoolVar(&f.avroKey, "avro-key", false, "decode the key as registry-framed Avro too (for -f avro)")
 	f.registry.register(cmd)
 	addStatsFlag(cmd, &f.stats)
