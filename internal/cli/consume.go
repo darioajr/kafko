@@ -123,6 +123,7 @@ func newConsumeCmd() *cobra.Command {
 					}
 					return err
 				}
+				fmtOpts.SchemaIDType = f.registry.idType
 				fmtOpts.AvroSchema = func(ref kafka.SchemaRef) (*avro.Schema, error) {
 					return registry.Avro(ctx, ref)
 				}
@@ -163,6 +164,7 @@ func newConsumeCmd() *cobra.Command {
 	pf.StringVar(&f.protoMessage, "proto-message", "", "fully-qualified protobuf message name (with --proto-file)")
 	pf.BoolVar(&f.avroKey, "avro-key", false, "decode the key as registry-framed Avro too (for -f avro)")
 	f.registry.register(cmd)
+	pf.StringVar(&f.registry.idType, "schema-id-type", "", "what schema IDs in Apicurio records number: content|global (default content)")
 	addStatsFlag(cmd, &f.stats)
 
 	return cmd

@@ -71,6 +71,12 @@ schema_registry_url = "https://registry.example.org"
 schema_registry_username = "orders-reader"
 schema_registry_ca_file = "/etc/kafko/registry-ca.pem"
 
+# Apicurio 2 serializers write global IDs by default, Apicurio 3 content IDs.
+[profiles.apicurio]
+brokers = ["localhost:9092"]
+schema_registry_url = "http://localhost:8080/apis/registry/v3"
+schema_registry_id_type = "global"
+
 # Requires an active frozen Go cryptographic module.
 [profiles.fips]
 brokers = ["broker.example.org:9093"]

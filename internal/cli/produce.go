@@ -166,6 +166,9 @@ func avroEncoder(ctx context.Context, cmd *cobra.Command, f *produceFlags) (func
 	if err != nil {
 		return nil, err
 	}
+	if registry.Apicurio() {
+		return nil, fmt.Errorf("-f avro produces with the Confluent-compatible API, use a registry URL ending in /apis/ccompat/v7")
+	}
 	id := f.schemaID
 	var schema *avro.Schema
 	if id > 0 {

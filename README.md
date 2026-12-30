@@ -342,7 +342,7 @@ Run `kafko <cmd> --help` for the full flag set.
 | `base64` | Base64-encoded value (and key with `-K`) |
 | `msgpack` | Decode MessagePack and render as JSON |
 | `proto` | Decode Protobuf with a Schema Registry (`--schema-registry`) or a descriptor file (`--proto-file`, `--proto-message`) |
-| `avro` | Decode Avro with schemas from a Confluent-compatible Schema Registry (`--schema-registry`) |
+| `avro` | Decode Avro with schemas from a Confluent-compatible Schema Registry or Apicurio Registry (`--schema-registry`) |
 
 ### Repeated headers
 
@@ -378,6 +378,33 @@ Then:
 kafko consume -t orders -f proto \
   --proto-file=order.desc --proto-message=com.example.Order --pretty
 ```
+
+### Avro with Apicurio Registry
+
+The registry URL selects the API:
+
+| URL ends in | Reads |
+|---|---|
+| `/apis/ccompat/v7` | Content IDs. Also used by `produce -f avro` |
+| `/apis/registry/v3` or `/apis/registry/v2` | Content IDs and global IDs |
+
+```sh
+kafko consume -t orders -f avro --schema-registry http://localhost:8080/apis/registry/v3
+```
+
+A content ID and a global ID with the same number can be different schemas. When the ID is in a record header, the header says which one it is. When it is in front of the payload, the record does not say, so match `apicurio.registry.use-id` of the serializer with `--schema-id-type content` or `global`, or with `schema_registry_id_type` in the profile:
+
+- 4-byte IDs are read as content IDs unless you set the type. This is the Apicurio 3 default.
+- 8-byte IDs require the type. Apicurio 2 serializers write 8-byte global IDs by default.
+
+Tested with these Java serializers:
+
+| Serializer | Registry | Settings |
+|---|---|---|
+| 3.4.0 | 3.4.1 | defaults, `use-id=globalId`, `headers.enabled=true` with both ID types, `avro.encoding=JSON` with headers, `Legacy8ByteIdHandler`, schema references |
+| 2.6.13.Final | 2.6.13.Final | defaults, `use-id=contentId`, `headers.enabled=true` |
+
+Only Avro works with Apicurio's own framing and API. For Protobuf, use a Confluent serializer with the `ccompat` URL.
 
 ### JSON Schema records
 
@@ -532,7 +559,7 @@ Requires Go 1.26.12+.
 ## Roadmap
 
 - [x] Avro via Confluent Schema Registry
-- [ ] Avro via Apicurio Registry ([#4](https://github.com/darioajr/kafko/issues/4))
+- [x] Avro via Apicurio Registry
 - [x] OAUTHBEARER with token rotation and enterprise OIDC
 - [x] AWS MSK IAM
 - [ ] Plugin pipeline (WASM transforms on records) ([#7](https://github.com/darioajr/kafko/issues/7))

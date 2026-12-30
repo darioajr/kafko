@@ -50,6 +50,7 @@ type Profile struct {
 	SchemaRegistryURL      string `toml:"schema_registry_url"`
 	SchemaRegistryUsername string `toml:"schema_registry_username"`
 	SchemaRegistryCAFile   string `toml:"schema_registry_ca_file"`
+	SchemaRegistryIDType   string `toml:"schema_registry_id_type"`
 }
 
 // File is the parsed config.toml. DefaultProfile names the profile used when

@@ -178,6 +178,10 @@ test-enterprise: ## Exercise enterprise authentication and fail-closed FIPS poli
 	GODEBUG=fips140=off go test -count=1 ./internal/kafka -run TestFIPSPolicy
 	KAFKO_TEST_REQUIRE_FIPS=1 GOFIPS140=$(GOFIPS140_MODULE) go test -count=1 -tags enterprise ./internal/kafka -run 'TestFIPSPolicy|TestIsolatedMTLS|TestOIDC'
 
+.PHONY: test-apicurio
+test-apicurio: build engine ## Read records written by the Apicurio Java serializers
+	ENGINE="$(CONTAINER_ENGINE)" KAFKO="$(CURDIR)/bin/$(BIN)" tests/apicurio/run.sh
+
 .PHONY: test-kerberos
 test-kerberos: ## Test cache and keytab against an isolated local MIT KDC
 	tests/kerberos.sh

@@ -63,6 +63,9 @@ func (r *Registry) Proto(ctx context.Context, ref SchemaRef) (protoreflect.FileD
 	if file, ok := r.proto[ref]; ok {
 		return file, nil
 	}
+	if r.apicurio != "" {
+		return nil, errConfluentOnly
+	}
 	registered, err := r.fetch(ctx, ref)
 	if err != nil {
 		return nil, err

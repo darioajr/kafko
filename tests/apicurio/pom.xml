@@ -1,0 +1,25 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>kafko.test</groupId>
+  <artifactId>apicurio-writer</artifactId>
+  <version>1</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- Apicurio 2 uses another artifact name, so run.sh sets both. -->
+    <serde.artifact>apicurio-registry-avro-serde-kafka</serde.artifact>
+    <serde.version>3.4.0</serde.version>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>io.apicurio</groupId>
+      <artifactId>${serde.artifact}</artifactId>
+      <version>${serde.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.kafka</groupId>
+      <artifactId>kafka-clients</artifactId>
+      <version>4.1.0</version>
+    </dependency>
+  </dependencies>
+</project>
