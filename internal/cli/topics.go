@@ -13,13 +13,15 @@ func newTopicsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "topics",
 		Aliases: []string{"topic"},
-		Short:   "List, describe, create, and delete topics",
+		Short:   "Inspect, create, change and delete topics",
 	}
 	cmd.AddCommand(
 		newTopicsListCmd(),
 		newTopicsDescribeCmd(),
 		newTopicsCreateCmd(),
 		newTopicsDeleteCmd(),
+		newTopicsConfigCmd(),
+		newTopicsSetPartitionsCmd(),
 	)
 	return cmd
 }

@@ -201,6 +201,35 @@ By default, even `-G` alone leaves offsets unchanged. Choose either `--commit` o
 
 `groups describe` reads members and shows `TOPIC`, `PARTITION`, `CURRENT-OFFSET`, `LOG-END-OFFSET` and `LAG` for assigned or committed partitions. A dash means unavailable, for example before a group's first commit.
 
+### Reset or delete a group
+
+Stop the group's consumers first. `reset-offsets` refuses to change an active group. It shows the planned change and applies it only with `--execute`.
+
+```sh
+kafko groups reset-offsets reader -t orders --to-earliest
+kafko groups reset-offsets reader -t orders --to-time 2026-12-01T00:00:00Z --execute
+kafko groups reset-offsets reader -t orders -p 0 --to-offset 1234 --execute
+kafko groups reset-offsets reader --all-topics --to-latest --execute   # skip the backlog
+kafko groups delete old-reader
+```
+
+`--to-time` selects the first record at or after that time, or the end of a partition that has none. `--to-offset` must be within the available range of every selected partition. `groups delete` takes effect immediately.
+
+---
+
+## Topic settings and partitions
+
+```sh
+kafko topics config orders                                  # settings changed on this topic, --all for the rest
+kafko topics config orders --set retention.ms=86400000 --set cleanup.policy=compact,delete
+kafko topics config orders --unset retention.ms             # return to the default
+
+kafko topics set-partitions orders 12                       # check only
+kafko topics set-partitions orders 12 --execute
+```
+
+Setting changes take effect immediately. Kafka cannot remove partitions, and adding them can send new records to a different partition than earlier records with the same key.
+
 ---
 
 ## Profiles
@@ -243,8 +272,8 @@ See [examples/config.toml](examples/config.toml) for mTLS, OAuth, OIDC, Kerberos
 ```text
 kafko consume    # tail topics
 kafko produce    # publish from stdin
-kafko topics     # list / describe / create / delete
-kafko groups     # list / describe consumer groups
+kafko topics     # list / describe / create / delete / config / set-partitions
+kafko groups     # list / describe / reset-offsets / delete
 kafko metadata   # cluster + broker info
 kafko tui        # interactive browser
 kafko version
