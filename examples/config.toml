@@ -21,6 +21,13 @@ tls = true
 sasl_mechanism = "SCRAM-SHA-512"
 sasl_username = "app"
 
+# IAM access control. Credentials come from the default AWS chain.
+[profiles.msk-iam]
+brokers = ["b-1.example.abc123.c2.kafka.us-east-1.amazonaws.com:9098"]
+tls = true
+sasl_mechanism = "AWS_MSK_IAM"
+aws_profile = "analytics" # optional, a profile in ~/.aws/config
+
 [profiles.mtls]
 brokers = ["kafka.internal:9093"]
 tls = true

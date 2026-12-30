@@ -44,7 +44,7 @@ A modern, container-friendly Kafka CLI written in Go. Produce, consume, and insp
 | Config profiles | `-F` file | TOML profiles (`~/.config/kafko/config.toml`) |
 | Output formats | raw, JSON | raw, JSON (pretty + colored), hex, base64, **MessagePack**, **Protobuf**, **Avro** |
 | Interactive mode | — | **TUI** (bubbletea) |
-| Auth | SASL, TLS | TLS, mTLS, PLAIN, SCRAM, OAUTHBEARER, enterprise OIDC and GSSAPI |
+| Auth | SASL, TLS | TLS, mTLS, PLAIN, SCRAM, OAUTHBEARER, AWS MSK IAM, enterprise OIDC and GSSAPI |
 
 ---
 
@@ -438,13 +438,26 @@ kafko consume \
   --tls --sasl-mechanism=SCRAM-SHA-512 --sasl-username=app -t orders
 ```
 
+### Amazon MSK with IAM
+
+```sh
+kafko --tls --sasl-mechanism AWS_MSK_IAM \
+  -b b-1.example.abc123.c2.kafka.us-east-1.amazonaws.com:9098 topics list
+```
+
+Credentials come from the default AWS chain: environment variables, shared profiles including SSO and assumed roles, web identity (EKS), and container or instance roles. Choose a shared profile with `--aws-profile` or `aws_profile` in the kafko profile. Temporary credentials are renewed during long sessions. If no credentials are found, the command stops at once.
+
+- Use the IAM bootstrap brokers, on port 9098 inside the VPC or 9198 for public access.
+- The region is read from the broker host name. For a custom DNS name, set `AWS_REGION`.
+- The IAM identity needs `kafka-cluster:Connect` plus permissions for the topics and groups it uses. See the [MSK policy actions](https://docs.aws.amazon.com/msk/latest/developerguide/iam-access-control.html).
+
 ---
 
 ## Build options
 
 | Target | Binary | Local image | Authentication |
 |---|---|---|---|
-| `make build` | `bin/kafko` | `make docker`, scratch | TLS, mTLS, PLAIN, SCRAM and bearer tokens |
+| `make build` | `bin/kafko` | `make docker`, scratch | TLS, mTLS, PLAIN, SCRAM, bearer tokens and AWS MSK IAM |
 | `make enterprise` | `bin/kafko-enterprise` | `make docker-ubi`, UBI 9 Minimal | Standard plus OIDC client credentials and Kerberos V5 |
 
 Both builds use `CGO_ENABLED=0`. Both require verified TLS for OAUTHBEARER. Use `KAFKO_OAUTH_TOKEN` or a mounted token file. For OIDC inject `KAFKO_OAUTH_CLIENT_SECRET` and configure the client ID with `--sasl-username`.
@@ -521,7 +534,7 @@ Requires Go 1.26.12+.
 - [x] Avro via Confluent Schema Registry
 - [ ] Avro via Apicurio Registry ([#4](https://github.com/darioajr/kafko/issues/4))
 - [x] OAUTHBEARER with token rotation and enterprise OIDC
-- [ ] AWS MSK IAM ([#9](https://github.com/darioajr/kafko/issues/9))
+- [x] AWS MSK IAM
 - [ ] Plugin pipeline (WASM transforms on records) ([#7](https://github.com/darioajr/kafko/issues/7))
 - [x] `kafko tap` — durable replicator between clusters
 - [ ] Web UI (`kafko serve`) sharing the same engine
