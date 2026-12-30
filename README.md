@@ -496,6 +496,8 @@ kafko --tls --sasl-mechanism AWS_MSK_IAM \
 
 Credentials come from the default AWS chain: environment variables, shared profiles including SSO and assumed roles, web identity (EKS), and container or instance roles. Choose a shared profile with `--aws-profile` or `aws_profile` in the kafko profile. Temporary credentials are renewed during long sessions. If no credentials are found, the command stops at once.
 
+> **Not yet tested against a real MSK cluster.** Automated tests cover credential loading, renewal and sign-in to a simulated broker, which does not validate the signature. SSO and EC2 instance roles have not been tested either. If you use this with MSK, please [report how it went](https://github.com/darioajr/kafko/issues/9).
+
 - Use the IAM bootstrap brokers, on port 9098 inside the VPC or 9198 for public access.
 - The region is read from the broker host name. For a custom DNS name, set `AWS_REGION`.
 - The IAM identity needs `kafka-cluster:Connect` plus permissions for the topics and groups it uses. See the [MSK policy actions](https://docs.aws.amazon.com/msk/latest/developerguide/iam-access-control.html).
