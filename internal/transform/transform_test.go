@@ -33,7 +33,7 @@ func TestFailures(t *testing.T) {
 	cache := wazero.NewCompilationCache()
 	defer cache.Close(context.Background())
 	for _, tc := range []struct{ value, want string }{
-		{"loop", "ran longer than 1s"},
+		{"loop", "ran longer than 5s"},
 		{"panic", "unreachable"},
 		{"hoard", "unreachable"},
 		{"outside", "outside the module's memory"},
@@ -43,7 +43,7 @@ func TestFailures(t *testing.T) {
 	} {
 		t.Run(tc.value, func(t *testing.T) {
 			var output bytes.Buffer
-			m, err := load(t.Context(), path, &output, 32<<20, time.Second, cache)
+			m, err := load(t.Context(), path, &output, 32<<20, 5*time.Second, cache)
 			if err != nil {
 				t.Fatal(err)
 			}

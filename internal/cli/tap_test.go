@@ -137,7 +137,9 @@ func (e *tapEnv) offsets(c *kfake.Cluster, committed bool) map[int32]int64 {
 
 func (e *tapEnv) waitCommitted(want map[int32]int64) {
 	e.t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	// Compiling a WebAssembly module under the race detector can take most of
+	// this on a slow machine.
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(20 * time.Millisecond) {
 		got := e.offsets(e.src, true)
 		if reflect.DeepEqual(got, want) {
 			return
