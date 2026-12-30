@@ -216,7 +216,7 @@ Same day, machine and commit, with the default options: 20,000 records/s of 1 Ki
 - A clean stop hands leadership over first, so the delay stays around one or two seconds. A second delay, 0.7 to 1.3 seconds at most, follows when the broker returns.
 - After `kill -9` the cluster waits for the broker's session to expire, nine seconds by default, before it elects new leaders. The group received nothing for 8 to 14 seconds and then caught up.
 - **The three `kill -9` runs are not the worst case.** None of them hit the active controller, which `load.csv` records for each run. In a separate 40-second run the killed broker was both coordinator and active controller. The p99 latency was 23.2 s and the maximum 24.6 s, about twice as long, again with nothing lost. That is a single observation and is not in the table.
-- **Consumers can exit when their coordinator is killed.** `consume --auto-commit` gives each commit ten seconds, which this failover can exceed. The process then stops with `commit offsets: context deadline exceeded`. At least one of the three consumers exited in every `kill` run. Records it had printed but not committed are delivered again, so run it under a supervisor and expect repeats.
+- **Consumers exited when their coordinator was killed.** At commit `5c0091b`, `consume --auto-commit` stopped when one commit took more than ten seconds, with `commit offsets: context deadline exceeded`. At least one of the three consumers exited in every `kill` run, and records it had printed but not committed were delivered again. Later versions retry the commit and rejoin the group, see [#25](https://github.com/darioajr/kafko/issues/25). The table has not been measured again.
 
 ## Extended comparison with kafko-rs v0.3.0
 
