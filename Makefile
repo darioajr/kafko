@@ -60,6 +60,14 @@ vet: ## go vet
 lint: ## golangci-lint
 	golangci-lint run
 
+.PHONY: notices
+notices: ## Regenerate THIRD_PARTY_NOTICES after a dependency change
+	python3 scripts/notices.py
+
+.PHONY: notices-check
+notices-check: ## Fail if THIRD_PARTY_NOTICES is out of date
+	python3 scripts/notices.py --check
+
 .PHONY: fmt
 fmt: ## gofmt + goimports
 	gofmt -w .
@@ -87,7 +95,7 @@ docker: docker-bin engine ## Build local container image (auto-detects docker or
 	@rm -rf $(DOCKER_CTX)
 	@mkdir -p $(DOCKER_CTX)/$(DOCKER_PLATFORM)
 	@cp bin/$(LINUX_BIN) $(DOCKER_CTX)/$(DOCKER_PLATFORM)/$(BIN)
-	@cp Dockerfile $(DOCKER_CTX)/Dockerfile
+	@cp Dockerfile LICENSE THIRD_PARTY_NOTICES $(DOCKER_CTX)/
 	@trap 'rm -rf $(DOCKER_CTX)' EXIT INT TERM; \
 	  $(CONTAINER_ENGINE) build \
 	    --build-arg TARGETPLATFORM=$(DOCKER_PLATFORM) \
@@ -156,6 +164,7 @@ docker-ubi: engine ## Build the non-root enterprise UBI 9 image
 	  go build -tags enterprise -trimpath -ldflags="$(LDFLAGS)" \
 	  -o .tmp/ubi/$(DOCKER_PLATFORM)/kafko-enterprise ./cmd/kafko
 	@cp Dockerfile.ubi .tmp/ubi/Dockerfile
+	@cp LICENSE THIRD_PARTY_NOTICES .tmp/ubi/
 	$(CONTAINER_ENGINE) build --build-arg TARGETPLATFORM=$(DOCKER_PLATFORM) \
 	  -t kafko:ubi-local .tmp/ubi
 

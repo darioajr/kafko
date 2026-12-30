@@ -416,6 +416,8 @@ Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
 
 [MIT](LICENSE) © Dario Alves Junior
 
+Licenses of bundled dependencies are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fdarioajr%2Fkafko.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2Fdarioajr%2Fkafko?ref=badge_large)
 
 ---
