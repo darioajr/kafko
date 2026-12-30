@@ -150,6 +150,7 @@ kafko produce -b localhost:9092 -t events -p 2 --batch-size 262144 < events.json
 | `--timestamp-ms`, `--timestamp` | current time | Apply a nonnegative Unix timestamp in milliseconds to every line. Zero is the Unix epoch. Check [broker timestamp and retention policies](docs/tutorial.md#replay-with-an-explicit-creation-time). |
 | `--linger-ms` | `5` | Wait up to this many milliseconds for more records. Valid range is 0 to 60000. |
 | `--batch-size` | `1000000` | Maximum encoded bytes per partition batch before compression, including overhead. Minimum 512. A single oversized record fails. |
+| `--delivery-timeout` | `0` | Give up on records not delivered within this time, such as `30s`. Zero [retries without limit](#connection-failures). Minimum 1s. |
 | `--acks` | `all` | Wait for all in-sync replicas and use idempotent writes. `leader` and `none` disable idempotence. With `none` the broker sends no acknowledgement. |
 | `--compression` | `none` | Also accepts `lz4`, `snappy`, `gzip` and `zstd`. |
 
@@ -169,7 +170,21 @@ kafko consume -t orders -G reader -v 2> kafko.log
 kafko tui -v 2> kafko.log                              # the TUI needs stderr redirected
 ```
 
-A command that seems stuck is often retrying. `-v` shows the reason, for example a refused connection or a wrong password.
+### Connection failures
+
+`consume` and `produce` print a message to stderr when they cannot connect to a broker, then keep retrying. They print it again only after a connection has succeeded in between.
+
+If the broker rejects the credentials before the first successful connection, the command stops with an error. Later rejections are retried, so a long-running command can pick up a rotated token.
+
+To stop waiting for a broker, set a limit when producing. The command then fails and prints how many records were delivered.
+
+```sh
+kafko produce -t events --delivery-timeout 30s < events.jsonl
+```
+
+A record that timed out may still have reached the broker if the connection was lost before the reply. Producing it again can create a duplicate.
+
+### Run summary
 
 `consume` and `produce` accept `--stats text` or `--stats json` to print a summary to stderr at exit, including after an error or Ctrl+C.
 
