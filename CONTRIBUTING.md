@@ -34,6 +34,7 @@ echo "hello" | ./bin/kafko -b localhost:9092 produce -t demo
 ## Coding standards
 
 * `make lint` and `make test` must pass.
+* Run `make notices` after changing dependencies. CI rejects an outdated `THIRD_PARTY_NOTICES`.
 * Format with `gofmt` (CI enforces it). `make fmt` runs it for you.
 * Keep `internal/...` truly internal — public API lives only behind the CLI commands.
 * Errors: wrap with `fmt.Errorf("…: %w", err)` so the chain survives.
