@@ -232,6 +232,39 @@ kafko groups delete old-reader
 
 ---
 
+## Copy topics between clusters
+
+`kafko tap` copies topics continuously from one [profile](#profiles) to another. The destination topics must exist.
+
+```sh
+kafko -c local topics create orders -p 12
+kafko tap --from staging --to local -t orders -G orders-to-local
+```
+
+Keys, values, headers, timestamps and the order within each partition are preserved. Progress is stored in the source group given by `-G`. Stop with Ctrl+C and run the same command to continue.
+
+**Delivery.** Offsets are committed on the source only after the destination acknowledges every record of a batch. Records are never skipped by a failure, but a crash, a rebalance or a failed batch can copy some of them again. When the destination is unreachable, tap waits and retries. When it rejects a record, tap stops with an error and leaves the offsets of that batch unchanged. If tap is killed instead of stopped with Ctrl+C, Kafka keeps its partitions assigned for up to 45 seconds, so a new run may wait that long before it continues.
+
+**Groups.** Use a different group for each copy. Two taps in one group share the partitions, which is useful for the same destination but leaves each copy incomplete for different ones. A new group starts at the oldest available record. To copy only new records, set the starting point first:
+
+```sh
+kafko -c staging groups reset-offsets orders-to-local -t orders --to-latest --execute
+```
+
+**Partitions.** Partition numbers stay the same by default, so the destination needs at least as many partitions as the source. If it has more, the extra ones stay empty. With `--partitioning key`, tap chooses the partition by key hash instead and accepts any count. Records with the same key stay in order if they share a source partition. Records without a key can change order.
+
+**Credentials.** Connection flags such as `-b` are not accepted, because they would apply to both clusters. If a profile has no password, tap reads `KAFKO_FROM_SASL_PASSWORD` or `KAFKO_TO_SASL_PASSWORD`, then `KAFKO_SASL_PASSWORD`.
+
+**Limits**
+
+- Offsets on the destination differ from the source, and consumer groups and topic settings are not copied.
+- Aborted transactions are skipped. Transaction boundaries are not kept.
+- If the destination topic uses `message.timestamp.type=LogAppendTime`, the broker replaces the timestamps.
+- Records deleted by retention before tap reads them are not copied.
+- Do not run taps in both directions on the same topic. Each would copy the other's records forever.
+
+---
+
 ## Topic settings and partitions
 
 ```sh
@@ -287,6 +320,7 @@ See [examples/config.toml](examples/config.toml) for mTLS, OAuth, OIDC, Kerberos
 ```text
 kafko consume    # tail topics
 kafko produce    # publish from stdin
+kafko tap        # copy topics between clusters
 kafko topics     # list / describe / create / delete / config / set-partitions
 kafko groups     # list / describe / reset-offsets / delete
 kafko metadata   # cluster + broker info
@@ -485,7 +519,7 @@ Requires Go 1.26.12+.
 - [x] OAUTHBEARER with token rotation and enterprise OIDC
 - [x] AWS MSK IAM
 - [ ] Plugin pipeline (WASM transforms on records) ([#7](https://github.com/darioajr/kafko/issues/7))
-- [ ] `kafko tap` — durable replicator between clusters ([#6](https://github.com/darioajr/kafko/issues/6))
+- [x] `kafko tap` — durable replicator between clusters
 - [ ] Web UI (`kafko serve`) sharing the same engine
 
 ---
